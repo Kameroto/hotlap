@@ -191,7 +191,7 @@ export default function ProductCatalog({
             </span>
           </div>
 
-          <div className="flex w-full flex-col gap-3 min-[420px]:flex-row min-[420px]:items-center sm:w-auto sm:gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-3 min-[420px]:flex-row min-[420px]:items-center sm:w-auto sm:gap-4">
             {filtersAreActive && (
               <Link
                 href="/products"

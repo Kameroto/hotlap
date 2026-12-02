@@ -51,37 +51,19 @@ export default function EventCard({
         </h2>
 
         <dl className="mt-5 space-y-3 text-sm text-muted-foreground">
-          <div className="flex min-w-0 gap-3">
-            <Clock3
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-primary"
-            />
-            <div>
-              <dt className="sr-only">
-                Date and time
-              </dt>
-              <dd className="break-words leading-6">
-                {formatEventSchedule(
-                  event.startsAt,
-                  event.endsAt,
-                )}
-              </dd>
-            </div>
+          <div className="min-w-0">
+            <dt className="sr-only">Date and time</dt>
+            <dd className="flex min-w-0 items-start gap-3 break-words leading-6">
+              <Clock3 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span className="min-w-0">{formatEventSchedule(event.startsAt, event.endsAt)}</span>
+            </dd>
           </div>
-
-          <div className="flex min-w-0 gap-3">
-            <MapPin
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-primary"
-            />
-            <div className="min-w-0">
-              <dt className="sr-only">
-                Location
-              </dt>
-              <dd className="break-words leading-6">
-                {event.location}
-              </dd>
-            </div>
+          <div className="min-w-0">
+            <dt className="sr-only">Location</dt>
+            <dd className="flex min-w-0 items-start gap-3 break-words leading-6">
+              <MapPin aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span className="min-w-0">{event.location}</span>
+            </dd>
           </div>
         </dl>
 

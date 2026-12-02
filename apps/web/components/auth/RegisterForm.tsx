@@ -31,17 +31,19 @@ import { useAuthStore } from "@/store/auth-store";
 
 type FieldErrorMessageProps = {
   error?: FieldError;
+  id: string;
 };
 
 function FieldErrorMessage({
   error,
+  id,
 }: FieldErrorMessageProps) {
   if (!error?.message) {
     return null;
   }
 
   return (
-    <p className="mt-1 text-sm text-red-600">
+    <p id={id} className="mt-1 text-sm text-red-400">
       {error.message}
     </p>
   );
@@ -151,10 +153,13 @@ export default function RegisterForm() {
             id="register-first-name"
             autoComplete="given-name"
             className={inputClassName}
+            aria-invalid={Boolean(errors.firstName)}
+            aria-describedby={errors.firstName ? "register-first-name-error" : undefined}
             {...register("firstName")}
           />
 
           <FieldErrorMessage
+            id="register-first-name-error"
             error={errors.firstName}
           />
         </div>
@@ -171,10 +176,13 @@ export default function RegisterForm() {
             id="register-last-name"
             autoComplete="family-name"
             className={inputClassName}
+            aria-invalid={Boolean(errors.lastName)}
+            aria-describedby={errors.lastName ? "register-last-name-error" : undefined}
             {...register("lastName")}
           />
 
           <FieldErrorMessage
+            id="register-last-name-error"
             error={errors.lastName}
           />
         </div>
@@ -193,10 +201,13 @@ export default function RegisterForm() {
           type="email"
           autoComplete="email"
           className={inputClassName}
+          aria-invalid={Boolean(errors.email)}
+          aria-describedby={errors.email ? "register-email-error" : undefined}
           {...register("email")}
         />
 
         <FieldErrorMessage
+          id="register-email-error"
           error={errors.email}
         />
       </div>
@@ -216,10 +227,13 @@ export default function RegisterForm() {
           autoComplete="tel"
           placeholder="10-digit Indian mobile number"
           className={inputClassName}
+          aria-invalid={Boolean(errors.phone)}
+          aria-describedby={errors.phone ? "register-phone-error" : undefined}
           {...register("phone")}
         />
 
         <FieldErrorMessage
+          id="register-phone-error"
           error={errors.phone}
         />
       </div>
@@ -242,6 +256,8 @@ export default function RegisterForm() {
             }
             autoComplete="new-password"
             className={`${inputClassName} pr-11`}
+            aria-invalid={Boolean(errors.password)}
+            aria-describedby={errors.password ? "register-password-hint register-password-error" : "register-password-hint"}
             {...register("password")}
           />
 
@@ -258,7 +274,7 @@ export default function RegisterForm() {
                 ? "Hide password"
                 : "Show password"
             }
-            className="absolute top-1/2 right-3 mt-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className="absolute top-1/2 right-2 mt-1 grid size-8 -translate-y-1/2 place-items-center rounded text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary hover:text-foreground"
           >
             {showPassword ? (
               <EyeOff className="h-5 w-5" />
@@ -269,10 +285,11 @@ export default function RegisterForm() {
         </div>
 
         <FieldErrorMessage
-          error={errors.password}
+          id="register-password-error"
+            error={errors.password}
         />
 
-        <p className="hotlap-supporting-text mt-2 leading-5 text-muted-foreground">
+        <p id="register-password-hint" className="hotlap-supporting-text mt-2 leading-5 text-muted-foreground">
           Use at least 8 characters with uppercase,
           lowercase, and a number.
         </p>
@@ -296,6 +313,8 @@ export default function RegisterForm() {
             }
             autoComplete="new-password"
             className={`${inputClassName} pr-11`}
+            aria-invalid={Boolean(errors.confirmPassword)}
+            aria-describedby={errors.confirmPassword ? "register-confirm-password-error" : undefined}
             {...register(
               "confirmPassword",
             )}
@@ -314,7 +333,7 @@ export default function RegisterForm() {
                 ? "Hide confirmation password"
                 : "Show confirmation password"
             }
-            className="absolute top-1/2 right-3 mt-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className="absolute top-1/2 right-2 mt-1 grid size-8 -translate-y-1/2 place-items-center rounded text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary hover:text-foreground"
           >
             {showConfirmPassword ? (
               <EyeOff className="h-5 w-5" />
@@ -325,9 +344,8 @@ export default function RegisterForm() {
         </div>
 
         <FieldErrorMessage
-          error={
-            errors.confirmPassword
-          }
+          id="register-confirm-password-error"
+          error={errors.confirmPassword}
         />
       </div>
 
@@ -335,6 +353,8 @@ export default function RegisterForm() {
         <input
           type="checkbox"
           className="mt-1"
+          aria-invalid={Boolean(errors.acceptTerms)}
+          aria-describedby={errors.acceptTerms ? "register-terms-error" : undefined}
           {...register("acceptTerms")}
         />
 
@@ -345,7 +365,8 @@ export default function RegisterForm() {
       </label>
 
       <FieldErrorMessage
-        error={errors.acceptTerms}
+        id="register-terms-error"
+          error={errors.acceptTerms}
       />
 
       <Button
@@ -365,7 +386,7 @@ export default function RegisterForm() {
         Already have an account?{" "}
         <Link
           href="/login"
-          className="font-semibold text-red-600 hover:underline"
+          className="font-semibold text-red-400 hover:underline"
         >
           Sign in
         </Link>

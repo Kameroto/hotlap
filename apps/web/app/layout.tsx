@@ -117,6 +117,12 @@ export default async function RootLayout({
       <body
         className={`${rubik.variable} ${tomorrow.variable} ${geistMono.variable} min-h-screen`}
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-background focus:px-4 focus:py-3 focus:font-semibold focus:text-foreground focus:ring-2 focus:ring-primary"
+        >
+          Skip to main content
+        </a>
         <StoreHydration>
           <div className="flex min-h-screen flex-col">
             <AnnouncementBar />
@@ -127,7 +133,7 @@ export default async function RootLayout({
               }
             />
 
-            <div className="flex-1">
+            <div id="main-content" tabIndex={-1} className="flex-1 scroll-mt-24">
               {children}
             </div>
 

@@ -8,6 +8,7 @@ import {
 
 type SectionHeadingProps = {
   badge?: string;
+  as?: "h1" | "h2";
 
   title: string;
 
@@ -22,6 +23,7 @@ type SectionHeadingProps = {
 
 export default function SectionHeading({
   badge,
+  as: Heading = "h2",
   title,
   subtitle,
   align = "left",
@@ -47,9 +49,9 @@ export default function SectionHeading({
         </Badge>
       )}
 
-      <h2 className="hotlap-heading text-3xl text-foreground sm:text-4xl lg:text-5xl">
+      <Heading className="hotlap-heading text-3xl text-foreground sm:text-4xl lg:text-5xl">
         {title}
-      </h2>
+      </Heading>
 
       {subtitle && (
         <p

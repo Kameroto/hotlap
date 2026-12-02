@@ -24,6 +24,7 @@ export default function ProductRating({
     <div className="flex flex-wrap items-center gap-2.5">
       <div
         className="flex items-center gap-0.5"
+        role="img"
         aria-label={`${rating.toFixed(1)} out of 5 stars`}
       >
         {Array.from({

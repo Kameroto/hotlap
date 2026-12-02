@@ -252,7 +252,7 @@ export default function Navbar({
     <header className="sticky top-0 z-50 border-b border-white/8 bg-[#080a0c]/92 shadow-[0_10px_40px_rgba(0,0,0,0.22)] backdrop-blur-xl">
       <Container>
         <nav
-          className="flex h-[var(--hotlap-navbar-height)] items-center gap-6"
+          className="flex min-h-[var(--hotlap-navbar-height)] flex-wrap items-center gap-x-4 py-1 lg:h-[var(--hotlap-navbar-height)] lg:flex-nowrap lg:gap-6 lg:py-0"
           aria-label="Primary navigation"
         >
           <Link
@@ -369,7 +369,7 @@ export default function Navbar({
 
           <div
             className={cn(
-              "flex items-center gap-1",
+              "flex min-w-0 max-w-full flex-wrap items-center gap-1 lg:flex-nowrap",
               "xl:ml-2",
               "lg:ml-auto xl:ml-2",
             )}

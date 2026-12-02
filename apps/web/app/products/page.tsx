@@ -256,6 +256,7 @@ export default async function ProductsPage({
       <Section>
         <Container>
           <SectionHeading
+            as="h1"
             badge="HotLap Store"
             title={
               catalogueTitle

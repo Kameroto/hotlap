@@ -85,7 +85,7 @@ export default function Footer() {
   return (
     <footer className="mt-auto border-t border-white/8 bg-[#07090b]">
       <Container>
-        <div className="grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.35fr_repeat(4,0.75fr)] lg:gap-10 lg:py-16">
+        <div className="grid grid-cols-1 gap-10 py-14 wrap-anywhere sm:grid-cols-2 lg:grid-cols-[1.35fr_repeat(4,0.75fr)] lg:gap-10 lg:py-16">
           <div className="max-w-sm">
             <Link
               href="/"

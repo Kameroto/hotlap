@@ -33,7 +33,7 @@ export default function CTAButtons({
           buttonVariants({
             size: "xl",
           }),
-          "group w-full max-w-full min-w-0 sm:w-auto sm:min-w-[190px]",
+          "group h-auto min-h-14 w-full max-w-full min-w-0 whitespace-normal py-2 text-center sm:w-auto sm:min-w-[190px]",
         )}
       >
         Shop RC Products
@@ -54,7 +54,7 @@ export default function CTAButtons({
             size:
               "xl",
           }),
-          "group w-full max-w-full min-w-0 border-white/18 bg-black/10 backdrop-blur-sm hover:border-primary/60 hover:bg-primary/5 sm:w-auto sm:min-w-[180px]",
+          "group h-auto min-h-14 w-full max-w-full min-w-0 whitespace-normal py-2 text-center border-white/18 bg-black/10 backdrop-blur-sm hover:border-primary/60 hover:bg-primary/5 sm:w-auto sm:min-w-[180px]",
         )}
       >
         Explore Events

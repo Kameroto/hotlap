@@ -376,13 +376,15 @@ export default function BeginnerGuideCarousel() {
                       ? "true"
                       : undefined
                   }
-                  className={cn(
-                    "h-2 rounded-full transition-all duration-300",
+                  className="group grid min-h-6 min-w-6 place-items-center rounded-md focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <span aria-hidden="true" className={cn(
+                    "h-2 rounded-full transition-all duration-300 motion-reduce:transition-none",
                     isActive
                       ? "w-8 bg-primary shadow-[0_0_12px_rgba(255,106,0,0.45)]"
-                      : "w-2 bg-white/20 hover:bg-white/40",
-                  )}
-                />
+                      : "w-2 bg-white/20 group-hover:bg-white/40",
+                  )} />
+                </button>
               );
             },
           )}

@@ -158,16 +158,9 @@ export default function CheckoutOrderSummary({
           </dd>
         </div>
 
-        <div className="border-t border-white/10 pt-4">
-          <div className="flex justify-between gap-4 text-lg font-bold text-foreground">
-            <dt>Total</dt>
-            <dd>
-              {formatCurrency(
-                total,
-                "INR",
-              )}
-            </dd>
-          </div>
+        <div className="flex justify-between gap-4 border-t border-white/10 pt-4 text-lg font-bold text-foreground">
+          <dt>Total</dt>
+          <dd>{formatCurrency(total, "INR")}</dd>
         </div>
       </dl>
 

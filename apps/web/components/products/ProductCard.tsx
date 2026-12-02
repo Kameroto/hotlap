@@ -358,7 +358,7 @@ export default function ProductCard({
           href={`/products/${product.slug}`}
           className="mt-2"
         >
-          <h3 className="line-clamp-2 text-xl font-bold tracking-[-0.025em] text-foreground transition-colors duration-300 hover:text-primary">
+          <h3 className="wrap-anywhere text-xl font-bold tracking-[-0.025em] text-foreground transition-colors duration-300 hover:text-primary">
             {product.name}
           </h3>
         </Link>
@@ -429,7 +429,7 @@ export default function ProductCard({
 
         <div className="mt-auto pt-6">
           <div className="border-t border-white/8 pt-5">
-            <div className="flex items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-4">
               <ProductPrice
                 price={
                   product.price

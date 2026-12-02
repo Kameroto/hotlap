@@ -8,7 +8,7 @@ import WhyHotLap from "@/components/shared/WhyHotLap";
 
 export default function HomePage() {
   return (
-    <>
+    <main>
       <Hero />
 
       <ShopByCategory />
@@ -22,6 +22,6 @@ export default function HomePage() {
       <Events />
 
       <Newsletter />
-    </>
+    </main>
   );
 }

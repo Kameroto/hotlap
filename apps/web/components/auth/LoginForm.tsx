@@ -35,17 +35,19 @@ import { useAuthStore } from "@/store/auth-store";
 
 type FieldErrorMessageProps = {
   error?: FieldError;
+  id: string;
 };
 
 function FieldErrorMessage({
   error,
+  id,
 }: FieldErrorMessageProps) {
   if (!error?.message) {
     return null;
   }
 
   return (
-    <p className="mt-1 text-sm text-red-600">
+    <p id={id} className="mt-1 text-sm text-red-400">
       {error.message}
     </p>
   );
@@ -156,10 +158,13 @@ export default function LoginForm() {
           autoComplete="email"
           placeholder="you@example.com"
           className={inputClassName}
+          aria-invalid={Boolean(errors.email)}
+          aria-describedby={errors.email ? "login-email-error" : undefined}
           {...register("email")}
         />
 
         <FieldErrorMessage
+          id="login-email-error"
           error={errors.email}
         />
       </div>
@@ -175,7 +180,7 @@ export default function LoginForm() {
 
           <Link
             href="/forgot-password"
-            className="text-sm font-medium text-red-600 hover:underline"
+            className="text-sm font-medium text-red-400 hover:underline"
           >
             Forgot password?
           </Link>
@@ -192,6 +197,8 @@ export default function LoginForm() {
             autoComplete="current-password"
             placeholder="Enter your password"
             className={`${inputClassName} pr-11`}
+            aria-invalid={Boolean(errors.password)}
+            aria-describedby={errors.password ? "login-password-error" : undefined}
             {...register("password")}
           />
 
@@ -208,7 +215,7 @@ export default function LoginForm() {
                 ? "Hide password"
                 : "Show password"
             }
-            className="absolute top-1/2 right-3 mt-1 -translate-y-1/2 text-muted-foreground transition hover:text-foreground"
+            className="absolute top-1/2 right-2 mt-1 grid size-8 -translate-y-1/2 place-items-center rounded text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary transition hover:text-foreground"
           >
             {showPassword ? (
               <EyeOff className="h-5 w-5" />
@@ -219,7 +226,8 @@ export default function LoginForm() {
         </div>
 
         <FieldErrorMessage
-          error={errors.password}
+          id="login-password-error"
+            error={errors.password}
         />
       </div>
 
@@ -251,7 +259,7 @@ export default function LoginForm() {
         New to HotLap?{" "}
         <Link
           href="/register"
-          className="font-semibold text-red-600 hover:underline"
+          className="font-semibold text-red-400 hover:underline"
         >
           Create an account
         </Link>

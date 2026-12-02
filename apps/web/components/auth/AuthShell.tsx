@@ -111,7 +111,7 @@ export default function AuthShell({
               <ShieldCheck className="h-6 w-6" />
             </div>
 
-            <p className="mt-7 text-[0.875rem] font-semibold uppercase tracking-[0.2em] text-red-600">
+            <p className="mt-7 text-[0.875rem] font-semibold uppercase tracking-[0.2em] text-red-400">
               {eyebrow}
             </p>
 

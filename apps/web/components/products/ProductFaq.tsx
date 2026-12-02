@@ -71,7 +71,7 @@ export default function ProductFaq() {
               >
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-5 px-5 py-5 text-left text-sm font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70 sm:px-7 sm:py-6 [&::-webkit-details-marker]:hidden">
                   <span>
-                    <span className="mr-3 font-mono text-xs text-primary/70">
+                    <span className="mr-3 font-mono text-xs text-primary">
                       {String(
                         index + 1,
                       ).padStart(

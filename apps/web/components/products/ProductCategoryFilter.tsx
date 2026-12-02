@@ -145,7 +145,8 @@ export default function ProductCategoryFilter({
 
   return (
     <div
-      className="-mx-4 mt-7 flex snap-x snap-mandatory flex-nowrap gap-2.5 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden"
+      className="mt-7 flex flex-wrap gap-2.5"
+      role="group"
       aria-label="Product categories"
     >
       <CategoryChip
@@ -223,7 +224,7 @@ function CategoryChip({
         isSelected
       }
       className={cn(
-        "group inline-flex h-10 shrink-0 snap-start items-center gap-2 rounded-full border px-4 text-sm font-semibold outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#101316] motion-reduce:transition-none",
+        "group inline-flex min-h-10 max-w-full items-center gap-2 rounded-full border px-4 py-1 text-sm font-semibold outline-none transition-all duration-300 focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#101316] motion-reduce:transition-none",
         isSelected
           ? [
               "border-primary",
@@ -245,13 +246,13 @@ function CategoryChip({
     >
       <Icon
         className={cn(
-          "size-4 transition-transform duration-300 motion-reduce:transition-none",
+          "size-4 shrink-0 transition-transform duration-300 motion-reduce:transition-none",
           !isSelected &&
             "text-primary group-hover:scale-110",
         )}
       />
 
-      <span>
+      <span className="min-w-0 wrap-anywhere text-left">
         {label}
       </span>
     </button>

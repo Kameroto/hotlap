@@ -142,37 +142,33 @@ export default async function EventDetailsPage({
               </h1>
 
               <dl className="mt-8 space-y-4 rounded-2xl border border-white/10 bg-[#101316] p-5 sm:p-6">
-                <div className="flex min-w-0 gap-3">
-                  <Clock3
-                    aria-hidden="true"
-                    className="mt-0.5 size-5 shrink-0 text-primary"
-                  />
-                  <div>
-                    <dt className="hotlap-supporting-text font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                      Date and time
-                    </dt>
-                    <dd className="mt-1 break-words text-sm leading-7 text-foreground sm:text-base">
-                      {formatEventSchedule(
-                        event.startsAt,
-                        event.endsAt,
-                      )}
-                    </dd>
-                  </div>
+                <div className="relative min-w-0 pl-8">
+                  <dt className="hotlap-supporting-text font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                    <Clock3
+                      aria-hidden="true"
+                      className="absolute left-0 mt-0.5 size-5 text-primary"
+                    />
+                    Date and time
+                  </dt>
+                  <dd className="mt-1 break-words text-sm leading-7 text-foreground sm:text-base">
+                    {formatEventSchedule(
+                      event.startsAt,
+                      event.endsAt,
+                    )}
+                  </dd>
                 </div>
 
-                <div className="flex min-w-0 gap-3 border-t border-white/8 pt-4">
-                  <MapPin
-                    aria-hidden="true"
-                    className="mt-0.5 size-5 shrink-0 text-primary"
-                  />
-                  <div className="min-w-0">
-                    <dt className="hotlap-supporting-text font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                      Location
-                    </dt>
-                    <dd className="mt-1 break-words text-sm leading-7 text-foreground sm:text-base">
-                      {event.location}
-                    </dd>
-                  </div>
+                <div className="relative min-w-0 pl-8 border-t border-white/8 pt-4">
+                  <dt className="hotlap-supporting-text font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                    <MapPin
+                      aria-hidden="true"
+                      className="absolute left-0 mt-0.5 size-5 text-primary"
+                    />
+                    Location
+                  </dt>
+                  <dd className="mt-1 break-words text-sm leading-7 text-foreground sm:text-base">
+                    {event.location}
+                  </dd>
                 </div>
               </dl>
 
