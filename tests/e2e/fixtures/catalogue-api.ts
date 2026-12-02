@@ -1,8 +1,10 @@
+import type { Event, EventsResponse } from '../../../apps/web/types/event';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { ApiErrorResponse, CategoriesResponse } from '../../../apps/web/lib/api/types';
 import type { ProductListResponse } from '../../../apps/web/types/product';
 import {
+  featuredProductsQuerySchema,
   productQuerySchema,
   productSortValues,
   type ProductQuery,
@@ -99,10 +101,40 @@ function safeQuery(params: URLSearchParams, categories: CategoriesResponse): Rec
   return result;
 }
 
+export const originalLayoutCategory = {
+  id: '00000000-0000-4000-8000-000000000904',
+  name: 'E2E Fixture Gamma', slug: 'e2e-fixture-gamma',
+  description: 'Fictional category for the three-column homepage check.',
+  sortOrder: 3, productCount: 1,
+};
+
+export const originalLayoutProduct = {
+  ...catalogueProducts[0], id: '00000000-0000-4000-8000-000000000905',
+  name: 'E2E Catalogue Grove', slug: 'e2e-catalogue-grove', sku: 'E2E-CATALOGUE-GROVE',
+  isFeatured: false, category: originalLayoutCategory,
+  images: [{
+    ...catalogueProducts[0].images[0], id: '00000000-0000-4000-8000-000000000906',
+    alt: 'Fictional E2E Catalogue Grove placeholder artwork',
+  }],
+};
+
+const acceptanceEvent: Event = {
+  id: '00000000-0000-4000-8000-000000000901', slug: 'e2e-acceptance-race',
+  title: 'E2E Acceptance Race', description: 'Synthetic race fixture for isolated storefront acceptance.',
+  location: 'Fictional test venue', startsAt: '2035-06-10T09:00:00.000Z', endsAt: null,
+  imageUrl: null, imageAlt: null, externalRegistrationUrl: null, status: 'PUBLISHED',
+};
+
 /** Starts only an owned, loopback fixture. No application bootstrap or outbound requests. */
-export async function startCatalogueFixture(port = 0, options: { profile?: CatalogueProfile } = {}) {
+export async function startCatalogueFixture(port = 0, options: { profile?: CatalogueProfile; acceptanceSurface?: boolean } = {}) {
   const profile = resolveCatalogueProfile(options.profile);
-  const { categories, products } = datasets[profile];
+  const dataset = datasets[profile];
+  const originalLayout = options.acceptanceSurface && profile === 'default';
+  const categories = originalLayout ? {
+    categories: [...dataset.categories.categories, originalLayoutCategory],
+    totalItems: dataset.categories.totalItems + 1,
+  } : dataset.categories;
+  const products = originalLayout ? [...dataset.products, originalLayoutProduct] : dataset.products;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid fixture port');
   const runId = randomUUID();
   const requests: Diagnostic[] = [];
@@ -113,7 +145,10 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
     try { url = new URL(request.url ?? '/', 'http://127.0.0.1'); }
     catch { invalidUrl = true; }
     const method = request.method ?? 'UNKNOWN';
-    const knownPaths = ['/api/v1/categories', '/api/v1/products',
+    const acceptancePaths = options.acceptanceSurface ? [
+      '/api/v1/products/featured', '/api/v1/events', '/api/v1/events/e2e-acceptance-race',
+    ] : [];
+    const knownPaths = [...acceptancePaths, '/api/v1/categories', '/api/v1/products',
       '/__fixture/health', '/__fixture/requests'];
     const detailMatch = /^\/api\/v1\/products\/([^/]+)$/.exec(url.pathname);
     let slug = '';
@@ -184,6 +219,23 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
       send(200, { requests: [...requests], limit: DIAGNOSTIC_LIMIT });
     } else if (url.pathname === '/api/v1/categories') {
       send(200, categories);
+    } else if (options.acceptanceSurface && url.pathname === '/api/v1/products/featured') {
+      const parsed = featuredProductsQuerySchema.safeParse(queryObject(url.searchParams));
+      if (!parsed.success) {
+        error(400, 'INVALID_FEATURED_PRODUCT_QUERY', 'Invalid fixture limit.');
+      } else {
+        const featured = products.filter(product => product.isFeatured)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, parsed.data.limit);
+        send(200, { products: featured, totalItems: featured.length });
+      }
+    } else if (options.acceptanceSurface && url.pathname === '/api/v1/events') {
+      const scope = url.searchParams.get('scope') ?? 'upcoming';
+      if (scope === 'past' || scope === 'upcoming') {
+        const events = scope === 'upcoming' ? [acceptanceEvent] : [];
+        send(200, { events, scope, totalItems: events.length } satisfies EventsResponse);
+      } else error(400, 'INVALID_EVENT_SCOPE', 'Invalid fixture scope.');
+    } else if (options.acceptanceSurface && url.pathname === '/api/v1/events/e2e-acceptance-race') {
+      send(200, { event: acceptanceEvent });
     } else if (url.pathname === '/api/v1/products') {
       const parsed = productQuerySchema.safeParse(queryObject(url.searchParams));
       if (!parsed.success) {

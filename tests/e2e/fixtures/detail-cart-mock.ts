@@ -1,3 +1,4 @@
+import { acceptanceOrderId } from './acceptance-account';
 import type { AuthenticationResponse, ServerCart } from '../../../apps/web/lib/api/types';
 import { addCartItemBodySchema, updateCartItemBodySchema } from '../../../services/api/src/cart/cart-schemas';
 import { detailProducts, missingDetailSlug, unavailableDetailSlug } from './catalogue-detail-data';
@@ -9,6 +10,8 @@ const accessToken = 'hotlap-isolated-synthetic-detail-session';
 
 export type DetailCartOptions = {
   authenticated?: boolean;
+  acceptanceAccount?: boolean;
+  acceptanceInteraction?: 'sign-in' | 'coupon';
   initialQuantity?: number;
   rejectAddition?: boolean;
   holdAddition?: boolean;
@@ -48,14 +51,32 @@ export function identifyDetailMockRequest(
       (headers['x-cart-token'] && !(options.cartRegression && !options.authenticated &&
         headers['x-cart-token'] === detailGuestToken && url.pathname.startsWith('/api/v1/cart'))) ||
       (headers.origin !== undefined && headers.origin !== detailStorefrontOrigin)) return;
+  const json = headers['content-type']?.split(';')[0] === 'application/json';
+  const browserOrigin = headers.origin === detailStorefrontOrigin;
+  if (options.acceptanceInteraction === 'sign-in' && browserOrigin && json && method === 'POST') {
+    if (url.pathname === '/api/v1/auth/login' && !options.authenticated && !headers.authorization &&
+        !headers['x-cart-token']) return 'login';
+    if (url.pathname === '/api/v1/cart/merge' && options.authenticated &&
+        headers.authorization === `Bearer ${accessToken}`) return 'merge';
+  }
   if (method === 'POST' && url.pathname === '/api/v1/auth/refresh' && !headers.authorization) return 'auth';
   if (headers.authorization !== (options.authenticated ? `Bearer ${accessToken}` : undefined)) return;
+  if (options.acceptanceInteraction === 'coupon' && options.authenticated && browserOrigin &&
+      url.pathname === '/api/v1/cart/coupon') {
+    if (method === 'POST' && json) return 'coupon-add';
+    if (method === 'DELETE') return 'coupon-remove';
+  }
   if (method === 'GET' && url.pathname === '/api/v1/cart') return 'cart';
   if (options.cartRegression) {
     if (method === 'GET' && url.pathname === '/api/v1/account/addresses' && options.authenticated) return 'addresses';
     const product = detailProducts.find(candidate => url.pathname === `/api/v1/cart/items/${candidate.id}`);
     if (product && method === 'PATCH' && headers['content-type']?.split(';')[0] === 'application/json') return 'update';
     if (product && method === 'DELETE') return 'remove';
+  }
+  if (options.acceptanceAccount && options.authenticated && method === 'GET') {
+    if (url.pathname === '/api/v1/account/profile') return 'account-profile';
+    if (url.pathname === '/api/v1/orders') return 'order-list';
+    if (url.pathname === `/api/v1/orders/${acceptanceOrderId}`) return 'order-detail';
   }
   if (method === 'GET' && url.pathname === '/api/v1/wishlist' && options.authenticated) return 'wishlist';
   if (method === 'POST' && url.pathname === '/api/v1/cart/items' &&
@@ -88,6 +109,9 @@ export function createDetailCart(options: DetailCartOptions = {}) {
   const stocks = new Map<string, number>();
   let reads = 0;
   let expired = false;
+  let authenticated = !!options.authenticated;
+  let mergePending = false;
+  let couponApplied = false;
   for (const item of regression?.items ?? []) {
     if (!detailProducts.some(product => product.id === item.productId) ||
         !Number.isSafeInteger(item.quantity) || item.quantity < 1 ||
@@ -108,16 +132,21 @@ export function createDetailCart(options: DetailCartOptions = {}) {
 
   function snapshot(): ServerCart {
     const items = detailProducts.flatMap(product => {
-      const quantity = quantities.get(product.id);
+      const quantity = mergePending ? undefined : quantities.get(product.id);
       const stockQuantity = availableStock(product);
       return quantity ? [{ id: product.id, product: { ...product, stockQuantity, isInStock: stockQuantity > 0 },
         quantity, lineTotal: round(quantity * product.price), isPurchasable: stockQuantity > 0 }] : [];
     });
     const subtotal = round(items.reduce((sum, item) => sum + item.lineTotal, 0));
+    const discount = couponApplied ? 100 : 0;
     return {
       id: '00000000-0000-4000-8000-000000000778', items,
       totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
-      subtotal, discountAmount: 0, totalBeforeShipping: subtotal, coupon: null,
+      subtotal, discountAmount: discount, totalBeforeShipping: subtotal - discount,
+      coupon: couponApplied ? {
+        code: 'HOTLAP100', name: 'Synthetic fixed discount', description: null,
+        isValid: true, discountAmount: discount, message: 'Coupon applied.',
+      } : null,
       updatedAt: '2026-02-01T00:00:00.000Z',
     };
   }
@@ -171,8 +200,54 @@ export function createDetailCart(options: DetailCartOptions = {}) {
     return { status: 200, body: snapshot() };
   }
 
+  function login(body: unknown) {
+    if (options.acceptanceInteraction !== 'sign-in' || authenticated || !body || typeof body !== 'object' ||
+        Object.keys(body).length !== 2 || !('email' in body) || body.email !== signedIn.user.email ||
+        !('password' in body) || (body.password !== 'SyntheticIncorrect123!' && body.password !== 'SyntheticHotlap123!')) {
+      return rejection(400, 'INVALID_LOGIN', 'Invalid synthetic login payload.');
+    }
+    if (body.password === 'SyntheticIncorrect123!') return rejection(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+    authenticated = true;
+    mergePending = true;
+    return { status: 200, body: signedIn };
+  }
+
+  function merge(body: unknown) {
+    if (options.acceptanceInteraction !== 'sign-in' || !authenticated || !mergePending ||
+        !body || typeof body !== 'object' || Object.keys(body).length !== 1 ||
+        !('guestCartToken' in body) || body.guestCartToken !== detailGuestToken) {
+      return rejection(400, 'INVALID_GUEST_CART', 'Invalid synthetic guest cart merge.');
+    }
+    mergePending = false;
+    return { status: 200, body: snapshot() };
+  }
+
+  function coupon(operation: 'coupon-add' | 'coupon-remove', body: unknown) {
+    if (options.acceptanceInteraction !== 'coupon' || !authenticated) {
+      return rejection(403, 'COUPON_FORBIDDEN', 'Synthetic coupon interaction was not authorized.');
+    }
+    if (operation === 'coupon-remove') {
+      if (body !== undefined) return rejection(400, 'INVALID_COUPON', 'Unexpected coupon removal payload.');
+      couponApplied = false;
+    } else {
+      if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !('code' in body)) {
+        return rejection(400, 'INVALID_COUPON', 'Invalid synthetic coupon payload.');
+      }
+      const { items, subtotal } = snapshot();
+      if (!items.length) return rejection(400, 'EMPTY_CART', 'Add products before applying a coupon.');
+      if (body.code === 'EXPIRED') return rejection(400, 'INVALID_COUPON', 'This coupon has expired.');
+      if (body.code === 'INVALID') return rejection(400, 'INVALID_COUPON', 'This coupon code is invalid.');
+      if (body.code !== 'HOTLAP100') return rejection(400, 'UNEXPECTED_COUPON', 'Unexpected synthetic coupon code.');
+      if (subtotal < 500) return rejection(400, 'INVALID_COUPON', `Add ₹${500 - subtotal} more to use this coupon.`);
+      couponApplied = true;
+    }
+    return { status: 200, body: snapshot() };
+  }
+
   return {
-    auth: () => options.authenticated && !expired ? { status: 200, body: signedIn } :
+    authenticated: () => authenticated,
+    login, merge, coupon,
+    auth: () => authenticated && !expired ? { status: 200, body: signedIn } :
       rejection(401, 'REFRESH_TOKEN_REQUIRED', 'A valid refresh session is required.'),
     snapshot,
     add,

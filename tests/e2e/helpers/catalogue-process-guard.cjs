@@ -27,7 +27,17 @@ net.Socket.prototype.connect = function (...args) {
   const normalized = Array.isArray(args[0]) ? args[0] : args;
   const option = normalized[0];
   const port = Number(option && typeof option === 'object' ? option.port : option);
-  if ([3000, 4000, 5432].includes(port)) {
+  const strict = process.env.HOTLAP_E2E_STRICT_EGRESS === '1';
+  const host = option && typeof option === 'object' ? option.host : normalized[1];
+  // The staged Turbopack PostCSS worker receives an ephemeral loopback RPC port
+  // from its compiler parent. Its generated entry point stays under this run.
+  const compilerEntry = path.relative(run, process.argv[1] ?? '');
+  const compilerRpc = strict && /^web\/\.next\/dev\/build\/[a-f0-9]+\.js$/.test(compilerEntry) &&
+    process.argv.length === 3 && process.argv[2] === String(port) && port >= 1024 &&
+    fs.readdirSync(path.join(run, 'owned')).some(file => file.startsWith(`${process.ppid}-`));
+  const trusted = (host === '127.0.0.1' || host === '::1') &&
+    ([4100, Number(process.env.HOTLAP_E2E_FONT_PORT)].includes(port) || compilerRpc);
+  if ([3000, 4000, 5432].includes(port) || (strict && !trusted)) {
     const file = path.join(run, 'blocked-connections.jsonl');
     if (!fs.existsSync(file) || fs.statSync(file).size < 65536) {
       fs.appendFileSync(file, JSON.stringify({ utc: new Date().toISOString(), pid: process.pid, port }) + '\n');
@@ -36,3 +46,17 @@ net.Socket.prototype.connect = function (...args) {
   }
   return connect.apply(this, args);
 };
+
+// Next's development overlay checks registry tags after the first client joins.
+// Give the owned compiler its installed version without an outbound request.
+if (process.env.HOTLAP_E2E_STRICT_EGRESS === '1' && process.env.NODE_ENV === 'development') {
+  const fetch = globalThis.fetch;
+  const version = process.env.HOTLAP_E2E_NEXT_VERSION;
+  globalThis.fetch = function (input, init) {
+    if (input === 'https://registry.npmjs.org/-/package/next/dist-tags' &&
+        (!init || init.method === undefined || init.method === 'GET')) {
+      return Promise.resolve(globalThis.Response.json({ latest: version, canary: version }));
+    }
+    return fetch(input, init);
+  };
+}

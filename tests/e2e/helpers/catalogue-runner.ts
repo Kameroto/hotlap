@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CategoriesResponse } from '../../../apps/web/lib/api/types';
 import type { ProductListResponse } from '../../../apps/web/types/product';
-import { resolveCatalogueProfile, startCatalogueFixture, type CatalogueProfile } from '../fixtures/catalogue-api';
+import { originalLayoutCategory, originalLayoutProduct, resolveCatalogueProfile, startCatalogueFixture, type CatalogueProfile } from '../fixtures/catalogue-api';
 import { catalogueCategories, catalogueProducts } from '../fixtures/catalogue-data';
 import { detailCategories, detailProducts, detailSlug } from '../fixtures/catalogue-detail-data';
 import { loadCatalogueFonts, startCatalogueFontServer, writeCatalogueFontMock } from './catalogue-fonts';
@@ -121,7 +121,7 @@ async function verifyPaginationFixture(url: string, signal: AbortSignal) {
 }
 
 /** Linux/WSL foundation: cold-validates the catalogue before returning a live handle. */
-export async function startCatalogueRunner(options: { coldTimeoutMs?: number; profile?: CatalogueProfile } = {}) {
+export async function startCatalogueRunner(options: { coldTimeoutMs?: number; profile?: CatalogueProfile; acceptanceSurface?: boolean; production?: boolean } = {}) {
   const profile = resolveCatalogueProfile(options.profile);
   assert.equal(process.platform, 'linux', 'Catalogue process ownership requires Linux /proc');
   const coldTimeoutMs = timeout(options.coldTimeoutMs);
@@ -135,7 +135,7 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
   const started = process.hrtime.bigint();
   const stamp = () => ({ utc: new Date().toISOString(), elapsedMs: Number(process.hrtime.bigint() - started) / 1e6 });
   const milestones: Record<string, unknown> = {};
-  const diagnostics: Record<string, unknown> = { runtimeDir, profile, coldTimeoutMs, milestones, beforeServices, readiness: 'pending' };
+  const diagnostics: Record<string, unknown> = { runtimeDir, profile, production: options.production === true, coldTimeoutMs, milestones, beforeServices, readiness: 'pending' };
   const save = () => fs.writeFileSync(path.join(runtimeDir, 'report.json'), JSON.stringify(diagnostics, null, 2));
   const sizes = new Map<string, number>();
   let shutdownErrors: string[] | undefined;
@@ -305,11 +305,23 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     diagnostics.dependencies = ['next', 'react', 'react-dom', '@tailwindcss/postcss', 'typescript', 'babel-plugin-react-compiler']
       .map(name => ({ name, target: fs.realpathSync(resolver.resolve(name)) }));
     check();
-    fontServer = await startCatalogueFontServer(fonts, runtimeDir); check();
-    const fontMockFile = writeCatalogueFontMock(fonts, fontServer.origin, runtimeDir);
-    diagnostics.fonts = fontServer.diagnostics(); diagnostics.fontMockFile = fontMockFile;
-    event('font-listener-ready', { origin: fontServer.origin, verifiedAssets: fonts.assets.length });
-    fixture = await startCatalogueFixture(4100, { profile }); check();
+    let fontMockFile: string;
+    if (options.production) {
+      const localFonts = path.join(runtimeDir, 'fonts');
+      fs.mkdirSync(localFonts);
+      for (const asset of fonts.assets) fs.writeFileSync(path.join(localFonts, asset.name), asset.data);
+      fontMockFile = path.join(runtimeDir, 'font-responses.cjs');
+      const stylesheets = Object.fromEntries(Object.entries(fonts.stylesheets)
+        .map(([url, css]) => [url, css.replaceAll('__FONT_ORIGIN__/fonts', localFonts)]));
+      fs.writeFileSync(fontMockFile, `module.exports = ${JSON.stringify(stylesheets)};\n`);
+    } else {
+      fontServer = await startCatalogueFontServer(fonts, runtimeDir); check();
+      fontMockFile = writeCatalogueFontMock(fonts, fontServer.origin, runtimeDir);
+      diagnostics.fonts = fontServer.diagnostics();
+      event('font-listener-ready', { origin: fontServer.origin, verifiedAssets: fonts.assets.length });
+    }
+    diagnostics.fontMockFile = fontMockFile;
+    fixture = await startCatalogueFixture(4100, { profile, acceptanceSurface: options.acceptanceSurface }); check();
     const health = await fetch(`${fixture.url}/__fixture/health`, { signal: AbortSignal.timeout(5000) });
     assert.equal(health.status, 200);
     const healthBody = await health.json() as { fixture: string; readOnly: boolean };
@@ -323,14 +335,58 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     const firstJournal = await journal('pre-next'); assert.ok(firstJournal); baseline = firstJournal.requests.at(-1)?.sequence ?? 0;
     event('fixture-ready');
     let ready = false; let tail = '';
-    const args = [resolver.resolve('next/dist/bin/next'), 'dev', web, '--hostname', '127.0.0.1', '--port', '3100'];
-    child = spawn(process.execPath, args, { cwd: web, stdio: ['ignore', 'pipe', 'pipe'], env: {
-      PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8', NODE_ENV: 'development',
+    const next = resolver.resolve('next/dist/bin/next');
+    const env = {
+      PATH: process.env.PATH, HOME: options.production ? runtimeDir : process.env.HOME, LANG: 'C.UTF-8',
+      NODE_ENV: options.production ? 'production' : 'development',
       NEXT_PUBLIC_API_URL: 'http://127.0.0.1:4100/api/v1', NEXT_TELEMETRY_DISABLED: '1',
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fontMockFile,
       NEXT_EXIT_TIMEOUT_MS: '5000', HOTLAP_E2E_RUN_DIR: runtimeDir,
+      HOTLAP_E2E_STRICT_EGRESS: '1',
+      HOTLAP_E2E_NEXT_VERSION: fonts.nextVersion,
+      HOTLAP_E2E_FONT_PORT: fontServer ? new URL(fontServer.origin).port : undefined,
       NODE_OPTIONS: `--require=${JSON.stringify(path.join(__dirname, 'catalogue-process-guard.cjs'))}`,
-    } });
+    };
+    function startNext(args: string[]) {
+      return spawn(process.execPath, args, { cwd: web, stdio: ['ignore', 'pipe', 'pipe'], env });
+    }
+    if (options.production) {
+      assert.ok(options.acceptanceSurface, 'Production verification requires prerender fixtures');
+      const args = [next, 'build', web, '--webpack'];
+      const build = startNext(args);
+      child = build;
+      const buildIdentity = build.pid && identity(build.pid);
+      if (buildIdentity) owned.set(`${buildIdentity.pid}:${buildIdentity.start}`, buildIdentity);
+      build.stdout?.on('data', (chunk: Buffer) => log('build-stdout.log', chunk.toString()));
+      build.stderr?.on('data', (chunk: Buffer) => log('build-stderr.log', chunk.toString()));
+      const built = new Promise<void>((resolve, reject) => {
+        build.once('error', reject);
+        build.once('close', (code, signal) => {
+          diagnostics.build = { args, code, signal };
+          if (code === 0) resolve();
+          else reject(new Error(`Isolated Next build failed: ${code ?? signal}`));
+        });
+      });
+      const deadline = setTimeout(() => abort.abort(new Error('Isolated build deadline exceeded')), 240000);
+      let rejectAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        rejectAbort = () => reject(abort.signal.reason);
+        abort.signal.addEventListener('abort', rejectAbort, { once: true });
+      });
+      try { await Promise.race([built, aborted]); }
+      finally {
+        clearTimeout(deadline);
+        if (rejectAbort) abort.signal.removeEventListener('abort', rejectAbort);
+      }
+      check();
+      const media = path.join(web, '.next/static/media');
+      const emitted = new Set(fs.readdirSync(media).filter(name => name.endsWith('.woff2'))
+        .map(name => createHash('sha256').update(fs.readFileSync(path.join(media, name))).digest('hex')));
+      for (const asset of fonts.assets) assert.ok(emitted.has(asset.sha256), `Missing production font ${asset.name}`);
+      diagnostics.productionFontHashesVerified = fonts.assets.length;
+    }
+    const args = [next, options.production ? 'start' : 'dev', web, '--hostname', '127.0.0.1', '--port', '3100'];
+    child = startNext(args);
     const cli = child.pid && identity(child.pid); if (cli) owned.set(`${cli.pid}:${cli.start}`, cli);
     diagnostics.launch = { pid: child.pid, executable: process.execPath, args, apiUrl: 'http://127.0.0.1:4100/api/v1' };
     child.on('error', error => abort.abort(error));
@@ -378,6 +434,10 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     const expectedProducts = (profile === 'product-detail' ? detailProducts.slice(0, 1) : pagination ? pagination.pages[0].products : catalogueProducts).map(product => product.name);
     const expectedCategories = pagination?.categories ?? (profile === 'product-detail'
       ? detailCategories.categories.slice(0, 1) : catalogueCategories.categories).map(category => category.name);
+    if (options.acceptanceSurface && profile === 'default') {
+      expectedCategories.push(originalLayoutCategory.name);
+      expectedProducts.push(originalLayoutProduct.name);
+    }
     if (profile === 'product-detail') {
       assert.match(html, /<h1\b[^>]*>E2E Detail Discount<\/h1>/);
       assert.ok(html.includes('E2E-DETAIL-1') && html.includes('Fictional primary angle'));
@@ -398,7 +458,18 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     for (const route of ['/api/v1/categories', '/api/v1/products',
       ...(profile === 'product-detail' ? [`/api/v1/products/${detailSlug}`] : [])]) assert.ok(reads.requests.some(item => item.sequence > baseline && item.path === route && item.method === 'GET' && item.status === 200), `Missing server-side fixture read: ${route}`);
     assert.ok(reads.requests.every(item => item.method === 'GET' && item.status === 200), 'Unexpected fixture request');
-    fontServer.verifyReadiness(); diagnostics.fonts = fontServer.diagnostics();
+    if (!options.production && profile === 'product-detail') {
+      // Recovery from an unavailable detail navigates back to the catalogue.
+      // Compile that known target during readiness so route streaming is not
+      // mistaken for a missing search control on a cold compiler.
+      const response = await fetch('http://127.0.0.1:3100/products', {
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(Math.min(coldTimeoutMs, 60000))]),
+      });
+      assert.equal(response.status, 200, 'Product recovery catalogue returned a non-200 response');
+      assert.match(await response.text(), /Explore All Products/, 'Product recovery catalogue did not render');
+      event('product-recovery-route-ready');
+    }
+    if (fontServer) { fontServer.verifyReadiness(); diagnostics.fonts = fontServer.diagnostics(); }
     check(); diagnostics.readiness = 'passed'; event('catalogue-ready'); save(); published = true;
     return { baseURL: 'http://127.0.0.1:3100', runtimeDir, stop };
   } catch (error) {

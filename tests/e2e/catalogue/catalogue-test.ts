@@ -1,3 +1,5 @@
+import { isAllowedRespondedPrefetchAbort } from '../fixtures/production-prefetch';
+import { acceptanceOrder } from '../fixtures/acceptance-account';
 import { expect, type Request } from '@playwright/test';
 import { test as base } from '../helpers/signed-out-test';
 import {
@@ -39,6 +41,13 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
   catalogueSafety: [async ({ context, page, safety, detailCartOptions }, use, testInfo) => {
     if (detailCartOptions && testInfo.config.metadata.catalogueProfile !== 'product-detail') {
       throw new Error('Detail mock requires the product-detail profile');
+    }
+    if (detailCartOptions?.acceptanceAccount && testInfo.config.metadata.acceptanceSurface !== true) {
+      throw new Error('Account fixture requires explicit UI acceptance configuration');
+    }
+    if (detailCartOptions?.acceptanceInteraction && (testInfo.config.metadata.acceptanceSurface !== true ||
+        testInfo.config.metadata.production !== true || !detailCartOptions.cartRegression)) {
+      throw new Error('Interactive mocks require explicit production acceptance configuration');
     }
     const regression = detailCartOptions?.cartRegression;
     if (regression && testInfo.config.metadata.cartRegression !== true) {
@@ -126,9 +135,35 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       if (!unexpected.includes('Request diagnostic bound exceeded')) unexpected.push('Request diagnostic bound exceeded');
       return false;
     };
+    const observePrefetches = testInfo.config.metadata.acceptanceSurface === true &&
+      testInfo.config.metadata.production === true;
+    const permittedPrefetches = new WeakSet<Request>();
+    const responses = new WeakMap<Request, { status: number; contentType?: string }>();
+    const prefetchAborts: {
+      path: string; status: number; failure: string; method: string; resourceType: string;
+      mainFrame: boolean; rsc: string; prefetch: string; contentType: string;
+    }[] = [];
     page.on('pageerror', error => unexpected.push(`Unhandled page error: ${error.name}`));
     page.on('requestfailed', request => {
       const url = new URL(request.url());
+      if (observePrefetches && permittedPrefetches.has(request) && !request.isNavigationRequest()) {
+        const headers = request.headers();
+        const mainFrame = request.frame() === page.mainFrame();
+        const failure = request.failure()?.errorText;
+        const response = responses.get(request);
+        if (isAllowedRespondedPrefetchAbort({
+          scoped: observePrefetches, url: request.url(), method: request.method(), resourceType: request.resourceType(),
+          navigation: false, mainFrame, allowed: true,
+          rsc: headers['rsc'], prefetch: headers['next-router-prefetch'], failure, ...response,
+        }) && prefetchAborts.length < 100) {
+          prefetchAborts.push({
+            path: url.pathname, status: response!.status, failure: failure!,
+            method: request.method(), resourceType: request.resourceType(), mainFrame,
+            rsc: headers['rsc']!, prefetch: headers['next-router-prefetch']!, contentType: response!.contentType!,
+          });
+          return;
+        }
+      }
       if (authorization && failures.length < 128) {
         const errorText = request.failure()?.errorText;
         failures.push({
@@ -143,6 +178,9 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       unexpected.push(`Request failed: ${request.method()} ${url.origin}${url.pathname}`);
     });
     page.on('response', response => {
+      if (observePrefetches && permittedPrefetches.has(response.request())) {
+        responses.set(response.request(), { status: response.status(), contentType: response.headers()['content-type'] });
+      }
       const document = documents.get(response.request());
       if (phase === 'active' && document) document.status = response.status();
       const url = new URL(response.url());
@@ -160,15 +198,37 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
-      const headers = detailCartOptions ? await request.allHeaders() : request.headers();
-      const detailMock = detailCartOptions && identifyDetailMockRequest(request.url(), method, headers, detailCartOptions);
+      const headers = detailCartOptions || observePrefetches ? await request.allHeaders() : request.headers();
+      const detailMock = detailCartOptions && identifyDetailMockRequest(request.url(), method, headers, {
+        ...detailCartOptions, authenticated: detailCart?.authenticated(),
+      });
       if (detailCartOptions && detailCart && detailMock) {
         const cors: Record<string, string> = {
           'access-control-allow-origin': detailStorefrontOrigin, 'access-control-allow-credentials': 'true',
         };
-        if (regression && !detailCartOptions.authenticated && ['cart', 'add', 'remove', 'update'].includes(detailMock)) {
+        if (regression && !detailCart.authenticated() && ['cart', 'add', 'remove', 'update'].includes(detailMock)) {
           cors['x-cart-token'] = detailGuestToken;
           cors['access-control-expose-headers'] = 'x-cart-token';
+        }
+        if (detailMock === 'login' || detailMock === 'merge' || detailMock === 'coupon-add' || detailMock === 'coupon-remove') {
+          let body: unknown;
+          if (request.postData() !== null) {
+            try { body = request.postDataJSON(); } catch { body = null; }
+          }
+          const result = detailMock === 'login' ? detailCart.login(body)
+            : detailMock === 'merge' ? detailCart.merge(body) : detailCart.coupon(detailMock, body);
+          if (operations.length >= 20) unexpected.push('Interaction operation diagnostic bound exceeded');
+          else operations.push({ operation: detailMock, status: result.status });
+          if ((detailMock === 'login' && result.status === 401 && 'code' in result.body && result.body.code === 'INVALID_CREDENTIALS') ||
+              (detailMock === 'coupon-add' && result.status === 400 && 'code' in result.body && result.body.code === 'INVALID_COUPON' &&
+                typeof body === 'object' && body !== null && 'code' in body &&
+                (body.code === 'EXPIRED' || body.code === 'INVALID'))) {
+            expectedMockErrors.set(request, result.status);
+          }
+          if (result.status === 200 && (detailMock === 'login' || detailMock === 'coupon-add')) await hold(detailMock);
+          record(method, url, `mock-detail-${detailMock}`);
+          await route.fulfill({ status: result.status, headers: cors, json: result.body });
+          return;
         }
         if (detailMock === 'add') {
           let body: { productId?: string; quantity?: number } | undefined;
@@ -208,9 +268,14 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
           await route.fulfill({ status: result.status, headers: cors, json: result.body });
           return;
         }
+        const syntheticAuth = detailCart.auth().body;
         const result = detailMock === 'auth' ? detailCart.auth()
           : detailMock === 'cart' ? detailCart.cartRead()
             : detailMock === 'addresses' ? { status: 200, body: { addresses: [], totalAddresses: 0 } }
+            : detailMock === 'order-list' ? { status: 200, body: { orders: [acceptanceOrder], totalOrders: 1 } }
+            : detailMock === 'order-detail' ? { status: 200, body: { order: acceptanceOrder } }
+            : detailMock === 'account-profile' && 'user' in syntheticAuth
+              ? { status: 200, body: { ...syntheticAuth.user, updatedAt: acceptanceOrder.updatedAt } }
               : { status: 200, body: { items: [], totalItems: 0 } };
         if (detailMock === 'cart' && regression) {
           const firstRead = operations.every(operation => operation.operation !== 'cart');
@@ -241,6 +306,9 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         unexpected.push(`Prohibited request: ${method} ${url.origin}${url.pathname}`);
         await route.abort('blockedbyclient');
       } else {
+        if (observePrefetches && read && headers['next-router-prefetch'] === '1') {
+          permittedPrefetches.add(request);
+        }
         const recorded = record(method, url, mock ? 'signed-out-mock' : 'allowed-read');
         const document = documents.get(request);
         if (recorded && document && !mock && phase === 'active') document.allowedRead = true;
@@ -279,7 +347,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
 
       const initial = authorization ? reconcile() : undefined;
       await testInfo.attach('catalogue-network', {
-        body: JSON.stringify({ decisions, unexpected, runnerDir: process.env.HOTLAP_CATALOGUE_RUNNER_DIR,
+        body: JSON.stringify({ decisions, unexpected, prefetchAborts, runnerDir: process.env.HOTLAP_CATALOGUE_RUNNER_DIR,
           scope: 'Browser routing plus runner protections; not an OS network sandbox.',
           detailCart: detailCart && { additions, operations, scenario: detailCartOptions?.scenario },
           canonicalRedirect: initial && {

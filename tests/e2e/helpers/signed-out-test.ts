@@ -74,6 +74,10 @@ export const test = base.extend<{ safety: Safety }>({
   serviceWorkers: 'block',
   safety: [async ({ context, page }, use, testInfo) => {
     expect(await context.cookies(), 'fresh context has no customer cookies').toEqual([]);
+    const isolated = testInfo.config.metadata.acceptanceSurface === true;
+    const originalIsolated = isolated && testInfo.config.metadata.production !== true;
+    const storefront = 'http://127.0.0.1:3100';
+    const fixture = 'http://127.0.0.1:4100';
     const requests: RequestRecord[] = [];
     const checkpoints: Safety['checkpoints'] = [];
     const errors: Array<{ kind: string; name?: string; method?: string; path?: string }> = [];
@@ -82,6 +86,27 @@ export const test = base.extend<{ safety: Safety }>({
       kind: 'requestfailed', method: request.method(), path: new URL(request.url()).pathname,
     }));
 
+    if (originalIsolated) {
+      page.on('response', response => {
+        const url = new URL(response.url());
+        const signedOutResponse = url.origin === fixture && url.pathname === '/api/v1/auth/refresh' &&
+          response.request().method() === 'POST' && response.status() === 401;
+        if (response.status() >= 400 && !signedOutResponse) {
+          errors.push({ kind: 'http-error', name: String(response.status()), path: url.pathname });
+        }
+      });
+    }
+    if (isolated) {
+      await context.routeWebSocket('**/*', socket => {
+        const url = new URL(socket.url());
+        if (url.origin === 'ws://127.0.0.1:3100' && url.pathname === '/_next/webpack-hmr' &&
+          !url.username && !url.password) socket.connectToServer();
+        else {
+          requests.push({ method: 'WEBSOCKET', path: new URL(socket.url()).pathname, disposition: 'blocked' });
+          socket.close({ code: 1008, reason: 'Isolated destination policy' });
+        }
+      });
+    }
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -96,7 +121,11 @@ export const test = base.extend<{ safety: Safety }>({
       const hasCredentials = !!request.headers().authorization ||
         /(?:^|;\s*)hotlap_refresh_token=/.test(request.headers().cookie ?? '');
       let reason: string | undefined;
-      if (hasCredentials) reason = 'unexpected customer credentials';
+      if (isolated && (url.username || url.password || ![storefront, fixture].includes(url.origin) ||
+        (url.origin === storefront && path.startsWith('/api/')) ||
+        (url.origin === fixture && !/^\/api\/v1\/(auth\/refresh|cart|categories|products(?:\/featured)?|events)$/.test(path)))) {
+        reason = 'destination is outside the isolated acceptance surface';
+      } else if (hasCredentials) reason = 'unexpected customer credentials';
       else if (isApi && path === '/api/v1/auth/refresh' && method === 'POST') {
         await route.fulfill({ status: 401, headers: corsHeaders, json: signedOut });
         requests.push({ method, path, disposition: 'mock-auth' });
@@ -143,6 +172,7 @@ export const test = base.extend<{ safety: Safety }>({
         scope: 'Browser requests only; Next.js server fetches are not intercepted.',
       }, null, 2));
       await testInfo.attach('keyboard-safety', { path, contentType: 'application/json' });
+      if (originalIsolated) expect(errors, 'isolated original browser errors').toEqual([]);
       expect(requests.filter(request => request.disposition === 'blocked'),
         'unexpected requests were blocked before reaching the server').toEqual([]);
     }

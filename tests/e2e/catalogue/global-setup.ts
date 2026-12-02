@@ -6,7 +6,8 @@ import { startCatalogueRunner } from '../helpers/catalogue-runner';
 
 export default async function globalSetup(config: FullConfig) {
   const profile = resolveCatalogueProfile(config.metadata.catalogueProfile);
-  const runner = await startCatalogueRunner({ profile });
+  const runner = await startCatalogueRunner({ profile, acceptanceSurface: config.metadata.acceptanceSurface === true,
+    production: config.metadata.production === true });
   try {
     process.env.HOTLAP_CATALOGUE_RUNNER_DIR = runner.runtimeDir;
     const lifecycleFile = path.join(runner.runtimeDir, 'playwright-lifecycle.json');
