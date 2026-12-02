@@ -125,12 +125,7 @@ export type CreateOrderRequest = {
     | "STANDARD"
     | "EXPRESS";
 
-  paymentMethod:
-    | "CASH_ON_DELIVERY"
-    | "UPI"
-    | "CARD"
-    | "NET_BANKING"
-    | "WALLET";
+  paymentMethod: "CASH_ON_DELIVERY";
 
   notes?: string | null;
 };

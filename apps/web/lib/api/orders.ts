@@ -10,11 +10,13 @@ import type {
 
 export async function createOrder(
   request: CreateOrderRequest,
+  idempotencyKey: string,
 ): Promise<OrderDetailsResponse> {
   return apiRequest<OrderDetailsResponse>(
     "/orders",
     {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(
         request,
       ),

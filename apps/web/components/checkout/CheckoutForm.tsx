@@ -63,6 +63,13 @@ import {
 } from "@/lib/api/orders";
 
 import {
+  fingerprintCheckout,
+  readCheckoutAttempt,
+  saveCheckoutAttempt,
+  type CheckoutAttempt,
+} from "@/lib/checkout-attempt";
+
+import {
   checkoutSchema,
   type CheckoutFormValues,
 } from "@/lib/checkout-schema";
@@ -83,6 +90,8 @@ import {
 import {
   useCartStore,
 } from "@/store/cart-store";
+
+import type { CreateOrderRequest } from "@/types/order";
 
 import type {
   Product,
@@ -242,6 +251,8 @@ export default function CheckoutForm({
 
   const submissionIsInFlight =
     useRef(false);
+
+  const checkoutAttempt = useRef<{ userId: string; attempt: CheckoutAttempt } | null>(null);
 
   const submissionFeedbackReference =
     useRef<HTMLDivElement>(null);
@@ -590,7 +601,7 @@ export default function CheckoutForm({
           <ShoppingBag className="size-6" />
         }
         title="Your cart is empty"
-        description="Add products to your cart before starting normal checkout."
+        description="Add products to your cart before starting normal checkout. If an order response was interrupted, check your order history."
       >
         <Link
           href="/products"
@@ -603,6 +614,9 @@ export default function CheckoutForm({
         >
           Browse Products
           <ArrowRight className="size-4" />
+        </Link>
+        <Link href="/account/orders" className={cn(buttonVariants({ variant: "ghost" }), "mt-7")}>
+          View Order History
         </Link>
       </CheckoutStateShell>
     );
@@ -735,7 +749,7 @@ export default function CheckoutForm({
     values: CheckoutFormValues,
   ): Promise<void> {
     if (
-      submissionIsInFlight.current
+      !user || submissionIsInFlight.current
     ) {
       return;
     }
@@ -745,66 +759,93 @@ export default function CheckoutForm({
     setSubmissionIsPending(true);
     setSubmissionFeedback(null);
 
+    let startedNewAttempt = false;
     try {
       const usesSavedAddress =
         values.addressMode ===
           "saved" &&
         values.addressId !== null;
 
-      const response =
-        await createOrder({
-          directPurchase:
-            directCheckoutIsValid
-              ? {
-                  productId:
-                    directProduct.id,
-                  quantity: 1,
-                }
-              : undefined,
+      const request: CreateOrderRequest = {
+        directPurchase:
+          directCheckoutIsValid
+            ? {
+                productId:
+                  directProduct.id,
+                quantity: 1,
+              }
+            : undefined,
 
-          addressId: usesSavedAddress
-            ? values.addressId
-            : null,
+        addressId: usesSavedAddress
+          ? values.addressId
+          : null,
 
-          deliveryAddress:
-            usesSavedAddress
-              ? undefined
-              : {
-                  recipientName:
-                    `${values.firstName.trim()} ${values.lastName.trim()}`,
-                  phone:
-                    values.phone.trim(),
-                  addressLine1:
-                    values.addressLine1.trim(),
-                  addressLine2:
-                    values.addressLine2?.trim() ||
-                    null,
-                  city:
-                    values.city.trim(),
-                  state:
-                    values.state.trim(),
-                  postalCode:
-                    values.postalCode.trim(),
-                  country: "India",
-                },
+        deliveryAddress:
+          usesSavedAddress
+            ? undefined
+            : {
+                recipientName:
+                  `${values.firstName.trim()} ${values.lastName.trim()}`,
+                phone:
+                  values.phone.trim(),
+                addressLine1:
+                  values.addressLine1.trim(),
+                addressLine2:
+                  values.addressLine2?.trim() ||
+                  null,
+                city:
+                  values.city.trim(),
+                state:
+                  values.state.trim(),
+                postalCode:
+                  values.postalCode.trim(),
+                country: "India",
+              },
 
-          shippingMethod:
-            values.shippingMethod ===
-            "express"
-              ? "EXPRESS"
-              : "STANDARD",
+        shippingMethod:
+          values.shippingMethod ===
+          "express"
+            ? "EXPRESS"
+            : "STANDARD",
 
-          paymentMethod:
-            "CASH_ON_DELIVERY",
+        paymentMethod:
+          "CASH_ON_DELIVERY",
 
-          notes:
-            values.orderNotes?.trim() ||
-            null,
+        notes:
+          values.orderNotes?.trim() ||
+          null,
+      };
+
+      const fingerprint = await fingerprintCheckout(request);
+      if (useAuthStore.getState().user?.id !== user.id) {
+        throw new ApiClientError({
+          statusCode: 401,
+          code: "CHECKOUT_SESSION_CHANGED",
+          message: "Your checkout session changed. Sign in and review your order details.",
         });
+      }
+      const pending = checkoutAttempt.current?.userId === user.id
+        ? checkoutAttempt.current.attempt
+        : readCheckoutAttempt(user.id);
+      if (pending && pending.fingerprint !== fingerprint) {
+        throw new ApiClientError({
+          statusCode: 409,
+          code: "UNRESOLVED_CHECKOUT_ATTEMPT",
+          message: "An earlier order attempt is unresolved. Retry with the original details or check your order history.",
+        });
+      }
+
+      const attempt = pending ?? { key: crypto.randomUUID(), fingerprint };
+      startedNewAttempt = !pending;
+      checkoutAttempt.current = { userId: user.id, attempt };
+      saveCheckoutAttempt(user.id, attempt);
+      const response = await createOrder(request, attempt.key);
 
       const successMessage =
         `Order ${response.order.orderNumber} placed successfully.`;
 
+      checkoutAttempt.current = null;
+      saveCheckoutAttempt(user.id, null);
       setSubmissionFeedback({
         type: "success",
         message: successMessage,
@@ -849,9 +890,21 @@ export default function CheckoutForm({
           : orderDestination,
       );
     } catch (error) {
-      submissionIsInFlight.current =
-        false;
-      setSubmissionIsPending(false);
+      // These business rejections follow a successful claim and rollback,
+      // so there was no committed order for this key when the claim was made.
+      if (error instanceof ApiClientError && (
+        [
+          "DELIVERY_ADDRESS_REQUIRED", "ADDRESS_NOT_FOUND", "EMPTY_CART",
+          "INSUFFICIENT_STOCK", "PRODUCT_UNAVAILABLE", "CART_COUPON_INVALID",
+        ].includes(error.code) ||
+        (startedNewAttempt && [
+          "INVALID_ORDER_INFORMATION", "INVALID_IDEMPOTENCY_KEY",
+          "CHECKOUT_RETRY_REQUIRED",
+        ].includes(error.code))
+      )) {
+        checkoutAttempt.current = null;
+        saveCheckoutAttempt(user.id, null);
+      }
 
       const message = getErrorMessage(
         error,
@@ -903,12 +956,15 @@ export default function CheckoutForm({
           "PRODUCT_UNAVAILABLE",
           "CART_COUPON_INVALID",
           "EMPTY_CART",
+          "CHECKOUT_RETRY_REQUIRED",
         ].includes(error.code)
       ) {
-        void refreshCart().catch(
+        await refreshCart().catch(
           () => undefined,
         );
       }
+      submissionIsInFlight.current = false;
+      setSubmissionIsPending(false);
     }
   }
 
