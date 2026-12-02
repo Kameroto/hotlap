@@ -203,3 +203,40 @@ compiler and its font output hashes need verification, and the fixture needs
 coverage for prerender reads beyond the catalogue, including public events.
 The development runner currently verifies font assets for development only.
 Phase 4C.3 remains paused.
+
+### UI.7 acceptance profiles
+
+The [UI.7 matrix and production lab notes](../../docs/ui-7-acceptance.md)
+describe the isolated original configuration, the read-only account and events
+fixtures, browser accessibility checks and production build commands. The root
+configuration retains its existing development-service assumptions. Use the
+isolated original configuration for the 86-case acceptance run and the
+production UI acceptance configuration for the staged Webpack build.
+
+Both configurations share ports 3100 and 4100 with the existing profiles.
+Run them sequentially and verify cleanup before starting another profile.
+The production browser report retains any narrowly recognized Flight prefetch
+abort. Classification requires that the exact allowed main-frame RSC fetch
+received HTTP 200 Flight headers before Chromium canceled it. The canonical
+document redirect policy is unchanged.
+
+### UI.7 completion checks
+
+Run the production-mode profile and affected contracts from the repository root.
+
+```sh
+pnpm exec playwright test --config tests/e2e/catalogue/playwright.ui-acceptance.config.ts --workers=1
+pnpm exec playwright test --config tests/e2e/catalogue/playwright.ui-acceptance.config.ts --workers=1 --grep 'sign-in rejects|coupon rejects'
+pnpm exec playwright test --config tests/e2e/catalogue/playwright.cart.config.ts --workers=1
+pnpm exec playwright test --config tests/e2e/catalogue/playwright.product-detail.config.ts --workers=1
+pnpm --filter @hotlap/api exec tsx --test ../../tests/e2e/fixtures/ui-acceptance.contract.ts ../../tests/e2e/fixtures/product-detail.contract.ts ../../tests/e2e/fixtures/cart-regression.contract.ts ../../tests/e2e/catalogue/canonical-redirect-classification.contract.ts
+```
+
+Interactive acceptance mocks are test-local. Sign-in, guest-cart merge and coupon
+mutations require explicit authorization and validate their synthetic payloads.
+Order creation remains blocked. The [manual acceptance checklist](../../docs/ui-7-acceptance.md#manual-acceptance-checklist)
+covers assistive technology, zoom, contrast and real touch checks.
+
+For local keyboard and browser zoom checks, use the guarded headed Playwright
+sessions in the [isolated manual browser workflow](../../docs/ui-7-acceptance.md#isolated-manual-browser-workflow).
+The workflow includes shutdown and the Windows Narrator and real-device blockers.
