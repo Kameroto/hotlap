@@ -12,7 +12,7 @@ export type CanonicalRedirectObservation = {
 };
 
 import {
-  createDetailCart, detailStorefrontOrigin, identifyDetailMockRequest, isDetailProductRead, isExpectedDetailDocumentError,
+  createDetailCart, detailGuestToken, detailStorefrontOrigin, identifyDetailMockRequest, isDetailProductRead, isExpectedDetailDocumentError,
   type DetailCartOptions,
 } from '../fixtures/detail-cart-mock';
 import { detailProducts } from '../fixtures/catalogue-detail-data';
@@ -20,6 +20,8 @@ import { detailProducts } from '../fixtures/catalogue-detail-data';
 type DetailCartObserved = {
   additions: { productId?: string; quantity?: number }[];
   release: () => void;
+  releaseOperation: (key: string) => void;
+  operations: { operation: string; productId?: string; quantity?: number; status: number; guestTokenPresent?: boolean }[];
 };
 
 type Decision = { method: string; origin: string; path: string; decision: string };
@@ -38,7 +40,24 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     if (detailCartOptions && testInfo.config.metadata.catalogueProfile !== 'product-detail') {
       throw new Error('Detail mock requires the product-detail profile');
     }
+    const regression = detailCartOptions?.cartRegression;
+    if (regression && testInfo.config.metadata.cartRegression !== true) {
+      throw new Error('Cart mutations require the dedicated cart configuration');
+    }
     const detailCart = detailCartOptions && createDetailCart(detailCartOptions);
+    const operations: DetailCartObserved['operations'] = [];
+    const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+    const released = new Set<string>();
+    async function hold(key: string) {
+      if (released.has(key)) return;
+      const gate = Promise.withResolvers<void>();
+      gates.set(key, gate);
+      await gate.promise;
+    }
+    function releaseOperation(key: string) {
+      released.add(key);
+      gates.get(key)?.resolve();
+    }
     const additions: DetailCartObserved['additions'] = [];
     const pendingAddition = Promise.withResolvers<void>();
     const expectedMockErrors = new WeakMap<Request, number>();
@@ -144,7 +163,13 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       const headers = detailCartOptions ? await request.allHeaders() : request.headers();
       const detailMock = detailCartOptions && identifyDetailMockRequest(request.url(), method, headers, detailCartOptions);
       if (detailCartOptions && detailCart && detailMock) {
-        const cors = { 'access-control-allow-origin': detailStorefrontOrigin, 'access-control-allow-credentials': 'true' };
+        const cors: Record<string, string> = {
+          'access-control-allow-origin': detailStorefrontOrigin, 'access-control-allow-credentials': 'true',
+        };
+        if (regression && !detailCartOptions.authenticated && ['cart', 'add', 'remove', 'update'].includes(detailMock)) {
+          cors['x-cart-token'] = detailGuestToken;
+          cors['access-control-expose-headers'] = 'x-cart-token';
+        }
         if (detailMock === 'add') {
           let body: { productId?: string; quantity?: number } | undefined;
           try { body = request.postDataJSON(); } catch { /* invalid JSON is rejected by the mock */ }
@@ -160,8 +185,43 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
           await route.fulfill({ status: result.status, headers: cors, json: result.body });
           return;
         }
-        const result = detailMock === 'auth' ? detailCart.auth() :
-          { status: 200, body: detailMock === 'cart' ? detailCart.snapshot() : { items: [], totalItems: 0 } };
+        if (detailMock === 'update' || detailMock === 'remove') {
+          const productId = url.pathname.split('/').at(-1)!;
+          const quantityBody = request.postData();
+          let body: unknown;
+          if (quantityBody !== null) {
+            try { body = JSON.parse(quantityBody); } catch { body = null; }
+          }
+          const result = detailCart.change(detailMock, productId, body);
+          if (operations.length >= 20) unexpected.push('Cart operation diagnostic bound exceeded');
+          else operations.push({
+            operation: detailMock, productId, status: result.status,
+            quantity: typeof body === 'object' && body && 'quantity' in body && typeof body.quantity === 'number'
+              ? body.quantity : undefined,
+          });
+          if ((regression?.rejectedOperation === detailMock && result.status === 409) ||
+              (regression?.expireOnUpdate && detailMock === 'update' && result.status === 401)) {
+            expectedMockErrors.set(request, result.status);
+          }
+          if (regression?.holdUpdates && detailMock === 'update' && !released.has(productId)) await hold(productId);
+          record(method, url, `mock-detail-${detailMock}`);
+          await route.fulfill({ status: result.status, headers: cors, json: result.body });
+          return;
+        }
+        const result = detailMock === 'auth' ? detailCart.auth()
+          : detailMock === 'cart' ? detailCart.cartRead()
+            : detailMock === 'addresses' ? { status: 200, body: { addresses: [], totalAddresses: 0 } }
+              : { status: 200, body: { items: [], totalItems: 0 } };
+        if (detailMock === 'cart' && regression) {
+          const firstRead = operations.every(operation => operation.operation !== 'cart');
+          if (operations.length >= 20) unexpected.push('Cart operation diagnostic bound exceeded');
+          else operations.push({
+            operation: 'cart', status: result.status,
+            guestTokenPresent: headers['x-cart-token'] === detailGuestToken,
+          });
+          if (firstRead && regression.failFirstRead && result.status === 503) expectedMockErrors.set(request, 503);
+          if (firstRead && regression.holdFirstRead) await hold('cart');
+        }
         record(method, url, `mock-detail-${detailMock}`);
         await route.fulfill({ status: result.status, headers: cors, json: result.body });
         return;
@@ -201,10 +261,11 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     try {
       await use({
         decisions, unexpected, authorizeCanonicalRedirect,
-        detailCart: detailCart && { additions, release: () => pendingAddition.resolve() },
+        detailCart: detailCart && { additions, operations, releaseOperation, release: () => pendingAddition.resolve() },
       });
     } finally {
       pendingAddition.resolve();
+      for (const key of gates.keys()) releaseOperation(key);
       function reconcile() {
         const classification = classifyCanonicalRedirect({
           authorization, functionalAssertionsCompleted, diagnostic,
@@ -220,7 +281,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       await testInfo.attach('catalogue-network', {
         body: JSON.stringify({ decisions, unexpected, runnerDir: process.env.HOTLAP_CATALOGUE_RUNNER_DIR,
           scope: 'Browser routing plus runner protections; not an OS network sandbox.',
-          detailCart: detailCart && { additions, scenario: detailCartOptions?.scenario },
+          detailCart: detailCart && { additions, operations, scenario: detailCartOptions?.scenario },
           canonicalRedirect: initial && {
             authorization, functionalAssertionsCompleted, playwrightEvidenceComplete,
             diagnosticIntegrity: diagnostic && {

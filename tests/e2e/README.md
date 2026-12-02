@@ -170,3 +170,36 @@ supersession sequence.
 UI.7 catalogue coverage precedes product detail. Subsequent UI.7 work can extend
 cart and checkout coverage behind similarly isolated boundaries. This is a working
 sequence. Phase 4C.3 remains paused pending its documented scope and authorization.
+
+### Cart and checkout handoff
+
+The cart suite reuses the product-detail profile with a separate explicit cart
+opt-in. Each browser test has its own synthetic session and in-memory cart.
+Only the exact fixture cart item POST, PATCH and DELETE paths are fulfilled
+locally. The suite observes the existing checkout sign-in handoff and authenticated
+summary. It does not submit checkout, create addresses, place orders or exercise
+payments. Coupon and shipping rules stay in the application. A synthetic guest
+cart token exercises browser persistence without customer data or a real backend.
+A fetch-stubbed contract covers the login-to-merge request and token removal.
+
+```sh
+pnpm exec playwright test --config tests/e2e/catalogue/playwright.cart.config.ts --workers=1
+pnpm --filter @hotlap/api exec tsx --test ../../tests/e2e/fixtures/cart-regression.contract.ts
+```
+
+Expected cart failures are restricted to the configured operation and actual
+mocked request. Use the per-test gates for pending operations and inspect both
+safety attachments and runner teardown before starting a different profile.
+Keep the four isolated browser configurations sequential on ports 3100 and 4100.
+
+The next working UI.7 package covers comprehensive responsive and keyboard
+acceptance, the original browser suite’s isolation, and production-build and
+performance verification. The installed Next Webpack font loader can consume
+absolute local WOFF2 paths in a generated `NEXT_FONT_GOOGLE_MOCKED_RESPONSES`
+module. An isolated build check can stage clean source without production
+environment files, reuse the hash-verified font assets with that module and direct
+prerender reads to an owned loopback fixture. Before acceptance, the production
+compiler and its font output hashes need verification, and the fixture needs
+coverage for prerender reads beyond the catalogue, including public events.
+The development runner currently verifies font assets for development only.
+Phase 4C.3 remains paused.
