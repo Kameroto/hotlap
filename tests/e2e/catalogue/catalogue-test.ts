@@ -21,6 +21,7 @@ import { detailProducts } from '../fixtures/catalogue-detail-data';
 
 type DetailCartObserved = {
   additions: { productId?: string; quantity?: number }[];
+  checkoutAttempts: { key: string; status: number }[];
   release: () => void;
   releaseOperation: (key: string) => void;
   operations: { operation: string; productId?: string; quantity?: number; status: number; guestTokenPresent?: boolean }[];
@@ -45,7 +46,8 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     if (detailCartOptions?.acceptanceAccount && testInfo.config.metadata.acceptanceSurface !== true) {
       throw new Error('Account fixture requires explicit UI acceptance configuration');
     }
-    if (detailCartOptions?.acceptanceInteraction && (testInfo.config.metadata.acceptanceSurface !== true ||
+    if ((detailCartOptions?.acceptanceInteraction || detailCartOptions?.acceptanceCheckout) &&
+        (testInfo.config.metadata.acceptanceSurface !== true ||
         testInfo.config.metadata.production !== true || !detailCartOptions.cartRegression)) {
       throw new Error('Interactive mocks require explicit production acceptance configuration');
     }
@@ -55,6 +57,8 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     }
     const detailCart = detailCartOptions && createDetailCart(detailCartOptions);
     const operations: DetailCartObserved['operations'] = [];
+    const checkoutAttempts: DetailCartObserved['checkoutAttempts'] = [];
+    const interruptedCheckoutRequests = new WeakSet<Request>();
     const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
     const released = new Set<string>();
     async function hold(key: string) {
@@ -145,6 +149,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     }[] = [];
     page.on('pageerror', error => unexpected.push(`Unhandled page error: ${error.name}`));
     page.on('requestfailed', request => {
+      if (interruptedCheckoutRequests.has(request) && request.failure()?.errorText === 'net::ERR_FAILED') return;
       const url = new URL(request.url());
       if (observePrefetches && permittedPrefetches.has(request) && !request.isNavigationRequest()) {
         const headers = request.headers();
@@ -209,6 +214,28 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         if (regression && !detailCart.authenticated() && ['cart', 'add', 'remove', 'update'].includes(detailMock)) {
           cors['x-cart-token'] = detailGuestToken;
           cors['access-control-expose-headers'] = 'x-cart-token';
+        }
+        if (detailMock === 'checkout') {
+          let body: unknown;
+          try { body = request.postDataJSON(); } catch { body = undefined; }
+          const result = !request.isNavigationRequest() && request.resourceType() === 'fetch' &&
+            request.frame() === page.mainFrame() && detailCart.checkout(body, headers['idempotency-key']);
+          if (!result) {
+            record(method, url, 'blocked');
+            unexpected.push('Rejected unexpected synthetic checkout request');
+            await route.abort('blockedbyclient');
+            return;
+          }
+          checkoutAttempts.push({ key: result.key, status: result.status });
+          record(method, url, 'mock-detail-checkout');
+          if (result.status === 0) {
+            interruptedCheckoutRequests.add(request);
+            await route.abort('failed');
+          } else {
+            if (result.status === 409) expectedMockErrors.set(request, 409);
+            await route.fulfill({ status: result.status, headers: cors, json: result.body });
+          }
+          return;
         }
         if (detailMock === 'login' || detailMock === 'merge' || detailMock === 'coupon-add' || detailMock === 'coupon-remove') {
           let body: unknown;
@@ -329,7 +356,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     try {
       await use({
         decisions, unexpected, authorizeCanonicalRedirect,
-        detailCart: detailCart && { additions, operations, releaseOperation, release: () => pendingAddition.resolve() },
+        detailCart: detailCart && { additions, operations, checkoutAttempts, releaseOperation, release: () => pendingAddition.resolve() },
       });
     } finally {
       pendingAddition.resolve();
@@ -349,7 +376,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
       await testInfo.attach('catalogue-network', {
         body: JSON.stringify({ decisions, unexpected, prefetchAborts, runnerDir: process.env.HOTLAP_CATALOGUE_RUNNER_DIR,
           scope: 'Browser routing plus runner protections; not an OS network sandbox.',
-          detailCart: detailCart && { additions, operations, scenario: detailCartOptions?.scenario },
+          detailCart: detailCart && { additions, operations, checkoutStatuses: checkoutAttempts.map(attempt => attempt.status), scenario: detailCartOptions?.scenario },
           canonicalRedirect: initial && {
             authorization, functionalAssertionsCompleted, playwrightEvidenceComplete,
             diagnosticIntegrity: diagnostic && {

@@ -1,4 +1,6 @@
-import { acceptanceOrderId } from './acceptance-account';
+import { isDeepStrictEqual } from 'node:util';
+import { acceptanceOrder, acceptanceOrderId } from './acceptance-account';
+import { createOrderBodySchema, orderIdempotencyKeySchema } from '../../../services/api/src/orders/order-schemas';
 import type { AuthenticationResponse, ServerCart } from '../../../apps/web/lib/api/types';
 import { addCartItemBodySchema, updateCartItemBodySchema } from '../../../services/api/src/cart/cart-schemas';
 import { detailProducts, missingDetailSlug, unavailableDetailSlug } from './catalogue-detail-data';
@@ -12,6 +14,7 @@ export type DetailCartOptions = {
   authenticated?: boolean;
   acceptanceAccount?: boolean;
   acceptanceInteraction?: 'sign-in' | 'coupon';
+  acceptanceCheckout?: 'success' | 'uncertain' | 'conflict';
   initialQuantity?: number;
   rejectAddition?: boolean;
   holdAddition?: boolean;
@@ -73,6 +76,10 @@ export function identifyDetailMockRequest(
     if (product && method === 'PATCH' && headers['content-type']?.split(';')[0] === 'application/json') return 'update';
     if (product && method === 'DELETE') return 'remove';
   }
+  if (options.acceptanceCheckout && options.authenticated && options.cartRegression) {
+    if (method === 'POST' && browserOrigin && json && url.pathname === '/api/v1/orders') return 'checkout';
+    if (method === 'GET' && url.pathname === `/api/v1/orders/${acceptanceOrder.orderNumber}`) return 'order-detail';
+  }
   if (options.acceptanceAccount && options.authenticated && method === 'GET') {
     if (url.pathname === '/api/v1/account/profile') return 'account-profile';
     if (url.pathname === '/api/v1/orders') return 'order-list';
@@ -101,6 +108,11 @@ function rejection(status: number, code: string, message: string) {
   return { status, body: { error: 'ApiError', statusCode: status, code, message } };
 }
 
+export const syntheticCheckoutAddress = {
+  recipientName: 'Detail Fixture', phone: '9000000000', addressLine1: '1 Synthetic Road',
+  addressLine2: null, city: 'Pune', state: 'Maharashtra', postalCode: '411001', country: 'India',
+};
+
 export function createDetailCart(options: DetailCartOptions = {}) {
   const quantities = new Map<string, number>();
   if (options.initialQuantity) quantities.set(detailProducts[0].id, options.initialQuantity);
@@ -112,6 +124,8 @@ export function createDetailCart(options: DetailCartOptions = {}) {
   let authenticated = !!options.authenticated;
   let mergePending = false;
   let couponApplied = false;
+  let checkoutKey: string | undefined;
+  let checkoutCompleted = false;
   for (const item of regression?.items ?? []) {
     if (!detailProducts.some(product => product.id === item.productId) ||
         !Number.isSafeInteger(item.quantity) || item.quantity < 1 ||
@@ -244,9 +258,33 @@ export function createDetailCart(options: DetailCartOptions = {}) {
     return { status: 200, body: snapshot() };
   }
 
+  function checkout(body: unknown, header: unknown) {
+    const key = orderIdempotencyKeySchema.safeParse(header);
+    const input = createOrderBodySchema.safeParse(body);
+    if (!key.success || !input.success || !options.acceptanceCheckout || checkoutCompleted ||
+        !isDeepStrictEqual(input.data, {
+          addressId: null, deliveryAddress: syntheticCheckoutAddress,
+          shippingMethod: 'STANDARD', paymentMethod: 'CASH_ON_DELIVERY', notes: null,
+        }) || (checkoutKey && checkoutKey !== key.data)) return;
+    const firstAttempt = !checkoutKey;
+    checkoutKey = key.data;
+    if (options.acceptanceCheckout === 'conflict') {
+      checkoutCompleted = true;
+      quantities.set(detailProducts[0].id, 1);
+      return { key: key.data, ...rejection(409, 'CHECKOUT_RETRY_REQUIRED', 'Review the refreshed synthetic cart.') };
+    }
+    quantities.clear();
+    couponApplied = false;
+    if (options.acceptanceCheckout === 'uncertain' && firstAttempt) {
+      return { key: key.data, status: 0 as const, body: null };
+    }
+    checkoutCompleted = true;
+    return { key: key.data, status: 201, body: { order: acceptanceOrder } };
+  }
+
   return {
     authenticated: () => authenticated,
-    login, merge, coupon,
+    login, merge, coupon, checkout,
     auth: () => authenticated && !expired ? { status: 200, body: signedIn } :
       rejection(401, 'REFRESH_TOKEN_REQUIRED', 'A valid refresh session is required.'),
     snapshot,

@@ -1,4 +1,5 @@
-import { acceptanceOrderId } from '../fixtures/acceptance-account';
+import { acceptanceOrder, acceptanceOrderId } from '../fixtures/acceptance-account';
+import { syntheticCheckoutAddress } from '../fixtures/detail-cart-mock';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
@@ -134,6 +135,59 @@ for (const route of ['/account', '/account/addresses', '/account/orders', '/acco
     await page.goto(route);
     await expect(page).toHaveURL(url => url.pathname === '/login' && url.searchParams.get('next') === route);
     await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
+  });
+}
+
+for (const scenario of ['success', 'uncertain', 'conflict'] as const) {
+  test.describe(`mocked checkout ${scenario}`, () => {
+    test.use({ detailCartOptions: { ...syntheticCart, acceptanceCheckout: scenario } });
+
+    test('checkout transaction response handling', async ({ page, catalogueSafety }) => {
+      await open(page, '/checkout');
+      const address = syntheticCheckoutAddress;
+      await page.getByLabel('First name').fill('Detail');
+      await page.getByLabel('Last name').fill('Fixture');
+      await page.getByLabel('Mobile number').fill(address.phone);
+      await page.getByLabel('Street address').fill(address.addressLine1);
+      await page.getByLabel('City').fill(address.city);
+      await page.getByLabel('State / Union Territory').selectOption(address.state);
+      await page.getByLabel('PIN code').fill(address.postalCode);
+      await page.getByRole('checkbox', { name: 'I confirm that my delivery and order details are correct.' }).check();
+      const submit = page.getByRole('button', { name: 'Place Order', exact: true });
+      const observed = catalogueSafety.detailCart!;
+      const cartReads = () => observed.operations.filter(operation => operation.operation === 'cart').length;
+      const readsBeforeSubmit = cartReads();
+      await submit.click();
+
+      if (scenario === 'conflict') {
+        await expect(page.getByText('Review the refreshed synthetic cart.', { exact: true }).first()).toBeVisible();
+        await expect.poll(cartReads).toBeGreaterThan(readsBeforeSubmit);
+        const summary = page.locator('aside').filter({ has: page.getByRole('heading', { name: 'Order Summary' }) });
+        await expect(summary.getByText('₹499', { exact: true })).toBeVisible();
+        await expect(submit).toBeEnabled();
+        await expect(page).toHaveURL(/\/checkout$/);
+        expect(observed.checkoutAttempts.map(attempt => attempt.status)).toEqual([409]);
+        return;
+      }
+
+      if (scenario === 'uncertain') {
+        await expect(page.getByText('Unable to place your order.', { exact: true }).first()).toBeVisible();
+        await expect(submit).toBeEnabled();
+        expect(observed.checkoutAttempts.map(attempt => attempt.status)).toEqual([0]);
+        const stored = await page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find(name => name.startsWith('hotlap-checkout-attempt:'));
+          return key ? JSON.parse(sessionStorage.getItem(key)!) as { key: string } : null;
+        });
+        expect(stored?.key).toBe(observed.checkoutAttempts[0]?.key);
+        await submit.click();
+      }
+
+      await expect(page.getByRole('heading', { name: acceptanceOrder.orderNumber })).toBeVisible();
+      await expect(page.getByText('Order placed successfully', { exact: true })).toBeVisible();
+      expect(observed.checkoutAttempts.map(attempt => attempt.status)).toEqual(scenario === 'uncertain' ? [0, 201] : [201]);
+      expect(new Set(observed.checkoutAttempts.map(attempt => attempt.key)).size).toBe(1);
+      expect(await page.evaluate(() => Object.keys(sessionStorage).some(name => name.startsWith('hotlap-checkout-attempt:')))).toBe(false);
+    });
   });
 }
 

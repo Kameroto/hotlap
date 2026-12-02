@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startCatalogueFixture } from './catalogue-api';
 import { acceptanceOrderId } from './acceptance-account';
-import { createDetailCart, identifyDetailMockRequest } from './detail-cart-mock';
+import { createDetailCart, identifyDetailMockRequest, syntheticCheckoutAddress } from './detail-cart-mock';
 
 test('featured and event fixtures require the isolated acceptance surface and remain read-only', async () => {
   const ordinary = await startCatalogueFixture();
@@ -144,4 +144,34 @@ test('coupon rejection leaves confirmed totals intact across expiry, eligibility
   assert.equal(cart.snapshot().totalBeforeShipping, 600);
   assert.equal(cart.snapshot().coupon, null);
   assert.equal(empty.snapshot().coupon, null);
+});
+
+test('order response mock requires explicit authorization and exact synthetic retries', () => {
+  const options = { authenticated: true, acceptanceCheckout: 'uncertain' as const, cartRegression: {
+    items: [{ productId: '00000000-0000-4000-8000-000000000701', quantity: 2 }],
+  } };
+  const fixture = createDetailCart(options);
+  const session = fixture.auth().body;
+  assert.ok('accessToken' in session);
+  const headers = { authorization: `Bearer ${session.accessToken}`, origin: 'http://127.0.0.1:3100',
+    'content-type': 'application/json' };
+  const url = 'http://127.0.0.1:4100/api/v1/orders';
+  assert.equal(identifyDetailMockRequest(url, 'POST', headers, options), 'checkout');
+  assert.equal(identifyDetailMockRequest(url, 'POST', headers, { authenticated: true, cartRegression: options.cartRegression }), undefined);
+  assert.equal(identifyDetailMockRequest(url + '?extra=1', 'POST', headers, options), undefined);
+  assert.equal(identifyDetailMockRequest(url, 'POST', { ...headers, origin: 'http://127.0.0.1:3000' }, options), undefined);
+  assert.equal(identifyDetailMockRequest(url.replace(':4100', ':4000'), 'POST', headers, options), undefined);
+  assert.equal(identifyDetailMockRequest(url, 'POST', { ...headers, authorization: 'Bearer unapproved' }, options), undefined);
+
+  const key = '4f7f7aba-48c9-4bae-b003-bdef4abcb4c0';
+  const input = { addressId: null, deliveryAddress: syntheticCheckoutAddress,
+    shippingMethod: 'STANDARD', paymentMethod: 'CASH_ON_DELIVERY', notes: null };
+  assert.equal(fixture.checkout(input, undefined), undefined);
+  assert.equal(fixture.checkout({ ...input, paymentMethod: 'CARD' }, key), undefined);
+  assert.equal(fixture.snapshot().totalQuantity, 2);
+  assert.equal(fixture.checkout(input, key)?.status, 0);
+  assert.equal(fixture.snapshot().totalQuantity, 0);
+  assert.equal(fixture.checkout(input, '09bdbfe1-f781-4a1c-9330-c8aca964ad85'), undefined);
+  assert.equal(fixture.checkout(input, key)?.status, 201);
+  assert.equal(fixture.checkout(input, key), undefined);
 });
