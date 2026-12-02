@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { canUpdateCartQuantity, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 
 import {
   ApiClientError,
@@ -77,9 +78,6 @@ let initializationPromise:
   | Promise<void>
   | null = null;
 
-let activeProductMutations = 0;
-let overlappingMutationsOccurred =
-  false;
 
 function getCartErrorMessage(
   error: unknown,
@@ -93,6 +91,8 @@ function getCartErrorMessage(
 export const useCartStore =
   create<CartState>()(
     (set, get) => {
+      let activeProductMutations = 0;
+      let overlappingMutationsOccurred = false;
       function globalOperationCanStart(): boolean {
         const state = get();
 
@@ -143,10 +143,6 @@ export const useCartStore =
       }
 
       async function reconcileOverlappingMutations(): Promise<void> {
-        set({
-          isReconciling: true,
-        });
-
         try {
           const cart =
             await getCart();
@@ -213,13 +209,11 @@ export const useCartStore =
           const cart =
             await mutation();
 
-          set({
-            cart,
-            hasHydrated: true,
-            loadStatus: "loaded",
-            loadError: null,
-          });
-
+          // A response covers the entire cart. Overlapping operations can return
+          // snapshots in a different order from their server-side writes.
+          if (!overlappingMutationsOccurred) {
+            set({ cart, hasHydrated: true, loadStatus: "loaded", loadError: null });
+          }
           return true;
         } finally {
           activeProductMutations =
@@ -229,20 +223,17 @@ export const useCartStore =
                 1,
             );
 
+          const needsReconciliation = activeProductMutations === 0 && overlappingMutationsOccurred;
           set((state) => ({
-            pendingProductIds:
-              state.pendingProductIds.filter(
-                (pendingProductId) =>
-                  pendingProductId !==
-                  productId,
-              ),
+            isReconciling: needsReconciliation,
+            pendingProductIds: needsReconciliation
+              ? []
+              : overlappingMutationsOccurred
+                ? state.pendingProductIds
+                : state.pendingProductIds.filter(pendingId => pendingId !== productId),
           }));
 
-          if (
-            activeProductMutations ===
-              0 &&
-            overlappingMutationsOccurred
-          ) {
+          if (needsReconciliation) {
             overlappingMutationsOccurred =
               false;
 
@@ -345,62 +336,22 @@ export const useCartStore =
               ),
           ),
 
-        increaseQuantity: async (
-          productId,
-          currentQuantity,
-        ) =>
-          runProductMutation(
-            productId,
-            () =>
-              updateCartItem(
-                productId,
-                {
-                  quantity:
-                    currentQuantity +
-                    1,
-                },
-              ),
-          ),
+        increaseQuantity: async (productId, currentQuantity) =>
+          get().setQuantity(productId, currentQuantity + 1),
 
-        decreaseQuantity: async (
-          productId,
-          currentQuantity,
-        ) =>
-          currentQuantity <= 1
-            ? get().removeItem(
-                productId,
-              )
-            : runProductMutation(
-                productId,
-                () =>
-                  updateCartItem(
-                    productId,
-                    {
-                      quantity:
-                        currentQuantity -
-                        1,
-                    },
-                  ),
-              ),
+        decreaseQuantity: async (productId, currentQuantity) => {
+          if (!Number.isInteger(currentQuantity) || currentQuantity < 1) return false;
+          return currentQuantity === 1
+            ? get().removeItem(productId)
+            : get().setQuantity(productId, Math.min(currentQuantity - 1, MAX_CART_UPDATE_QUANTITY));
+        },
 
-        setQuantity: async (
-          productId,
-          quantity,
-        ) =>
-          quantity <= 0
-            ? get().removeItem(
-                productId,
-              )
-            : runProductMutation(
-                productId,
-                () =>
-                  updateCartItem(
-                    productId,
-                    {
-                      quantity,
-                    },
-                  ),
-              ),
+        setQuantity: async (productId, quantity) => {
+          const item = get().cart?.items.find(item => item.product.id === productId);
+          if (!item?.isPurchasable || !canUpdateCartQuantity(quantity) ||
+              quantity > getCartUpdateLimit(item.product.stockQuantity)) return false;
+          return runProductMutation(productId, () => updateCartItem(productId, { quantity }));
+        },
 
         applyPromotionCode:
           async (

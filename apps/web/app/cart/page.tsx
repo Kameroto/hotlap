@@ -1,5 +1,6 @@
 "use client";
 
+import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 import Link from "next/link";
 
 import {
@@ -135,6 +136,8 @@ export default function CartPage() {
     useRef<HTMLButtonElement>(
       null,
     );
+
+  const clearCancelReference = useRef<HTMLButtonElement>(null);
 
   const clearInFlightReference =
     useRef(false);
@@ -302,6 +305,7 @@ export default function CartPage() {
                   }
                   onClick={() => {
                     clearDialogReference.current?.showModal();
+                    clearCancelReference.current?.focus();
                   }}
                   className="w-full border-white/12 sm:w-auto"
                 >
@@ -389,7 +393,7 @@ export default function CartPage() {
                             () =>
                               setQuantity(
                                 item.product.id,
-                                item.product.stockQuantity,
+                                getCartUpdateLimit(item.product.stockQuantity),
                               ),
                             `${item.product.name} adjusted to available stock.`,
                             "Unable to adjust this item.",
@@ -482,7 +486,7 @@ export default function CartPage() {
             <Button
               type="button"
               variant="outline"
-              autoFocus
+              ref={clearCancelReference}
               disabled={isLoading}
               onClick={() => {
                 clearDialogReference.current?.close();
@@ -638,7 +642,7 @@ function CartItemCard({
                   }}
                   className="mt-3 border-primary/30"
                 >
-                  Adjust to {product.stockQuantity}
+                  Adjust to {getCartUpdateLimit(product.stockQuantity)}
                 </Button>
               )}
           </div>
@@ -665,7 +669,9 @@ function CartItemCard({
                 variant="ghost"
                 size="icon"
                 disabled={quantityControlsAreDisabled}
-                aria-label={`Decrease ${product.name} quantity`}
+                aria-label={item.quantity > MAX_CART_UPDATE_QUANTITY + 1
+                  ? `Reduce ${product.name} quantity to ${MAX_CART_UPDATE_QUANTITY}`
+                  : `Decrease ${product.name} quantity`}
                 onClick={() => {
                   void onDecrease();
                 }}
@@ -688,8 +694,7 @@ function CartItemCard({
                 size="icon"
                 disabled={
                   quantityControlsAreDisabled ||
-                  item.quantity >=
-                    product.stockQuantity
+                  item.quantity >= getCartUpdateLimit(product.stockQuantity)
                 }
                 aria-label={`Increase ${product.name} quantity`}
                 onClick={() => {

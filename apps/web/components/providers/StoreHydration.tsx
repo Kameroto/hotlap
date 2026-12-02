@@ -5,6 +5,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { ApiClientError } from "@/lib/api/client";
+
 import {
   useAuthStore,
 } from "@/store/auth-store";
@@ -68,10 +70,10 @@ export default function StoreHydration({
           .getState()
           .refreshCart();
       } catch (error) {
-        console.error(
-          "Cart synchronization failed:",
-          error,
-        );
+        // Cart consumers already render HTTP failures through the store's load state.
+        if (!(error instanceof ApiClientError)) {
+          console.error("Cart synchronization failed:", error);
+        }
       }
 
       if (

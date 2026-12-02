@@ -1,5 +1,6 @@
 "use client";
 
+import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 import Link from "next/link";
 
 import {
@@ -435,7 +436,9 @@ function CartDrawerItem({
               onClick={() => {
                 void onDecrease();
               }}
-              aria-label={`Decrease ${product.name} quantity`}
+              aria-label={item.quantity > MAX_CART_UPDATE_QUANTITY + 1
+                  ? `Reduce ${product.name} quantity to ${MAX_CART_UPDATE_QUANTITY}`
+                  : `Decrease ${product.name} quantity`}
             >
               <Minus className="size-3.5" />
             </Button>
@@ -455,8 +458,7 @@ function CartDrawerItem({
               disabled={
                 controlsAreDisabled ||
                 quantityHasConflict ||
-                item.quantity >=
-                  product.stockQuantity
+                item.quantity >= getCartUpdateLimit(product.stockQuantity)
               }
               onClick={() => {
                 void onIncrease();
