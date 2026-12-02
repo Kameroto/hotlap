@@ -9,6 +9,7 @@ import {
 import {
   createOrderBodySchema,
   orderIdParamsSchema,
+  orderIdempotencyKeySchema,
   type CreateOrderBody,
   type OrderIdParams,
 } from "../orders/order-schemas.js";
@@ -93,8 +94,20 @@ export const orderRoutes: FastifyPluginAsync =
           });
         }
 
+        const key = orderIdempotencyKeySchema.safeParse(
+          request.headers["idempotency-key"],
+        );
+        if (!key.success) {
+          throw new ApiError({
+            statusCode: 400,
+            code: "INVALID_IDEMPOTENCY_KEY",
+            message: "Provide a UUID Idempotency-Key header.",
+          });
+        }
+
         const order =
           await createOrder({
+            idempotencyKey: key.data,
             userId:
               request.user.sub,
 

@@ -156,6 +156,7 @@ export async function buildApp() {
     allowedHeaders: [
       "Content-Type",
       "Authorization",
+      "Idempotency-Key",
       "X-Cart-Token",
     ],
 

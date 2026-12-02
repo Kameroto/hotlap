@@ -16,6 +16,7 @@ import {
 
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
+import { hashOrderRequest, resolveOrderReplay } from "./order-request.js";
 
 import type {
   CreateOrderBody,
@@ -73,14 +74,12 @@ function createOrderNumber(): string {
     .toUpperCase()}`;
 }
 
-function isTransactionConflict(
-  error: unknown,
-): boolean {
+function hasPrismaErrorCode(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    error.code === "P2034"
+    error.code === code
   );
 }
 
@@ -403,7 +402,7 @@ function toOrderDetails(
   };
 }
 
-async function getDeliveryAddress({
+async function getDeliveryAddress(transaction: Prisma.TransactionClient, {
   userId,
   addressId,
   deliveryAddress,
@@ -423,7 +422,7 @@ async function getDeliveryAddress({
 }> {
   if (addressId) {
     const savedAddress =
-      await prisma.address.findFirst({
+      await transaction.address.findFirst({
         where: {
           id: addressId,
           userId,
@@ -495,9 +494,11 @@ async function getDeliveryAddress({
 export async function createOrder({
   userId,
   information,
+  idempotencyKey,
 }: {
   userId: string;
   information: CreateOrderBody;
+  idempotencyKey: string;
 }) {
   const user =
     await prisma.user.findUnique({
@@ -515,610 +516,617 @@ export async function createOrder({
     });
   }
 
-  const resolvedAddress =
-    await getDeliveryAddress({
-      userId,
+  const requestHash = hashOrderRequest(information);
+  const requestIdentity = { userId, key: idempotencyKey };
+  const requestWhere = { userId_key: requestIdentity };
+  const readReplay = async () => resolveOrderReplay(
+    await prisma.orderRequest.findUnique({ where: requestWhere }),
+    requestHash,
+  );
 
-      addressId:
-        information.addressId,
+  let orderId = await readReplay();
+  if (!orderId) {
+    try {
+      orderId = await prisma.$transaction(async (transaction) => {
+        // Claim before reading or changing inventory, coupons, or the cart.
+        await transaction.orderRequest.create({
+          data: { ...requestIdentity, requestHash },
+        });
 
-      deliveryAddress:
-        information.deliveryAddress,
+        const resolvedAddress = await getDeliveryAddress(transaction, {
+          userId,
+          addressId: information.addressId,
+          deliveryAddress: information.deliveryAddress,
+        });
+        const order = information.directPurchase
+          ? await createDirectOrder(transaction, user, information, information.directPurchase, resolvedAddress)
+          : await createCartOrder(transaction, user, information, resolvedAddress);
+
+        await transaction.orderRequest.update({
+          where: requestWhere,
+          data: { orderId: order.id },
+        });
+
+        return order.id;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      const transactionConflict = hasPrismaErrorCode(error, "P2034");
+      if (!transactionConflict && !hasPrismaErrorCode(error, "P2002")) throw error;
+
+      // The failed transaction has rolled back. A concurrent winner's claim
+      // and order are now both visible if it has committed.
+      orderId = await readReplay();
+      if (!orderId) {
+        if (!transactionConflict) throw error;
+        throw new ApiError({
+          statusCode: 409,
+          code: "CHECKOUT_RETRY_REQUIRED",
+          message: "Checkout changed while placing your order. Review the details and try again.",
+        });
+      }
+    }
+  }
+
+  return getOrderDetails({ userId, orderId });
+}
+
+type OrderCustomer = { id: string; email: string };
+type ResolvedOrderAddress = Awaited<ReturnType<typeof getDeliveryAddress>>;
+
+async function createDirectOrder(
+  transaction: Prisma.TransactionClient,
+  { id: userId, email }: OrderCustomer,
+  information: CreateOrderBody,
+  directPurchase: NonNullable<CreateOrderBody["directPurchase"]>,
+  resolvedAddress: ResolvedOrderAddress,
+) {
+  const product =
+    await transaction.product.findUnique({
+      where: {
+        id:
+          directPurchase.productId,
+      },
     });
 
-  if (information.directPurchase) {
-    const directPurchase =
-      information.directPurchase;
-
-    const createdOrder =
-      await prisma.$transaction(
-        async (transaction) => {
-          const product =
-            await transaction.product.findUnique({
-              where: {
-                id:
-                  directPurchase.productId,
-              },
-            });
-
-          if (
-            !product ||
-            product.status !==
-              ProductStatus.ACTIVE
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "PRODUCT_UNAVAILABLE",
-              message:
-                "The selected product is no longer available.",
-            });
-          }
-
-          if (
-            product.stockQuantity <
-            directPurchase.quantity
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "INSUFFICIENT_STOCK",
-              message:
-                `${product.name} is currently unavailable.`,
-            });
-          }
-
-          const subtotal =
-            roundCurrency(
-              product.price.toNumber() *
-                directPurchase.quantity,
-            );
-
-          const shippingCost =
-            getShippingCost(
-              information.shippingMethod,
-              subtotal,
-            );
-
-          const taxAmount = 0;
-
-          const total =
-            roundCurrency(
-              subtotal +
-                shippingCost +
-                taxAmount,
-            );
-
-          const inventoryUpdate =
-            await transaction.product.updateMany({
-              where: {
-                id: product.id,
-                status:
-                  ProductStatus.ACTIVE,
-                stockQuantity: {
-                  gte:
-                    directPurchase.quantity,
-                },
-              },
-
-              data: {
-                stockQuantity: {
-                  decrement:
-                    directPurchase.quantity,
-                },
-              },
-            });
-
-          if (
-            inventoryUpdate.count !==
-            1
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "INSUFFICIENT_STOCK",
-              message:
-                `${product.name} is currently unavailable.`,
-            });
-          }
-
-          return transaction.order.create({
-            data: {
-              orderNumber:
-                createOrderNumber(),
-
-              userId,
-
-              addressId:
-                resolvedAddress.addressId,
-
-              couponId: null,
-
-              status:
-                OrderStatus.CONFIRMED,
-
-              paymentStatus:
-                PaymentStatus.PENDING,
-
-              paymentMethod:
-                information.paymentMethod,
-
-              shippingMethod:
-                information.shippingMethod,
-
-              customerEmail:
-                user.email,
-
-              customerPhone:
-                resolvedAddress.address
-                  .phone,
-
-              customerName:
-                resolvedAddress.address
-                  .recipientName,
-
-              deliveryAddress:
-                resolvedAddress.address,
-
-              subtotal,
-              discountAmount: 0,
-              shippingCost,
-              taxAmount,
-              total,
-
-              notes:
-                information.notes ??
-                null,
-
-              confirmedAt:
-                new Date(),
-
-              items: {
-                create: {
-                  productId:
-                    product.id,
-
-                  productName:
-                    product.name,
-
-                  productSlug:
-                    product.slug,
-
-                  sku:
-                    product.sku,
-
-                  quantity:
-                    directPurchase.quantity,
-
-                  unitPrice:
-                    product.price,
-
-                  lineTotal:
-                    subtotal,
-                },
-              },
-            },
-          });
-        },
-      );
-
-    return getOrderDetails({
-      userId,
-      orderId:
-        createdOrder.id,
+  if (
+    !product ||
+    product.status !==
+      ProductStatus.ACTIVE
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        "PRODUCT_UNAVAILABLE",
+      message:
+        "The selected product is no longer available.",
     });
   }
 
-  const createdOrder = await prisma
-    .$transaction(
-      async (transaction) => {
-        const cartWithItems =
-          await transaction.cart.findFirst({
-            where: {
-              userId,
-            },
+  if (
+    product.stockQuantity <
+    directPurchase.quantity
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        "INSUFFICIENT_STOCK",
+      message:
+        `${product.name} is currently unavailable.`,
+    });
+  }
 
-            orderBy: {
-              createdAt: "asc",
-            },
+  const subtotal =
+    roundCurrency(
+      product.price.toNumber() *
+        directPurchase.quantity,
+    );
 
-            include: {
-              items: {
-                include: {
-                  product: true,
-                },
-              },
-            },
-          });
+  const shippingCost =
+    getShippingCost(
+      information.shippingMethod,
+      subtotal,
+    );
 
-        if (
-          !cartWithItems ||
-          cartWithItems.items.length === 0
-        ) {
-          throw new ApiError({
-            statusCode: 400,
-            code: "EMPTY_CART",
-            message:
-              "Add products before placing an order.",
-          });
-        }
+  const taxAmount = 0;
 
-        for (
-          const cartItem of
-          cartWithItems.items
-        ) {
-          if (
-            cartItem.product.status !==
-            ProductStatus.ACTIVE
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "PRODUCT_UNAVAILABLE",
-              message:
-                `${cartItem.product.name} is no longer available.`,
-            });
-          }
+  const total =
+    roundCurrency(
+      subtotal +
+        shippingCost +
+        taxAmount,
+    );
 
-          if (
-            cartItem.quantity >
-            cartItem.product
-              .stockQuantity
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "INSUFFICIENT_STOCK",
-              message:
-                `Only ${cartItem.product.stockQuantity} units of ${cartItem.product.name} are currently available.`,
-            });
-          }
-        }
-
-        const orderItems =
-          cartWithItems.items.map(
-            (cartItem) => {
-              const unitPrice =
-                cartItem.product.price.toNumber();
-
-              return {
-                productId:
-                  cartItem.productId,
-                productName:
-                  cartItem.product.name,
-                productSlug:
-                  cartItem.product.slug,
-                sku:
-                  cartItem.product.sku,
-                quantity:
-                  cartItem.quantity,
-                unitPrice,
-                lineTotal:
-                  roundCurrency(
-                    unitPrice *
-                      cartItem.quantity,
-                  ),
-              };
-            },
-          );
-
-        const subtotal =
-          roundCurrency(
-            orderItems.reduce(
-              (sum, item) =>
-                sum +
-                item.lineTotal,
-              0,
-            ),
-          );
-
-        const couponEvaluatedAt =
-          new Date();
-
-        const couponEvaluation =
-          await evaluateCoupon(
-            cartWithItems.appliedCouponCode,
-            subtotal,
-            transaction,
-            couponEvaluatedAt,
-          );
-
-        if (
-          cartWithItems.appliedCouponCode &&
-          !couponEvaluation?.isValid
-        ) {
-          throw new ApiError({
-            statusCode: 409,
-            code:
-              "CART_COUPON_INVALID",
-            message:
-              couponEvaluation?.message ??
-              "The applied coupon is no longer valid. Review your cart before checkout.",
-          });
-        }
-
-        const coupon =
-          cartWithItems.appliedCouponCode
-            ? await transaction.coupon.findUnique({
-                where: {
-                  code:
-                    cartWithItems.appliedCouponCode,
-                },
-              })
-            : null;
-
-        if (
-          cartWithItems.appliedCouponCode &&
-          !coupon
-        ) {
-          throw new ApiError({
-            statusCode: 409,
-            code:
-              "CART_COUPON_INVALID",
-            message:
-              "The applied coupon no longer exists. Review your cart before checkout.",
-          });
-        }
-
-        const discountAmount =
-          couponEvaluation?.isValid
-            ? couponEvaluation.discountAmount
-            : 0;
-
-        const totalBeforeShipping =
-          roundCurrency(
-            Math.max(
-              subtotal -
-                discountAmount,
-              0,
-            ),
-          );
-
-        const shippingCost =
-          getShippingCost(
-            information.shippingMethod,
-            subtotal,
-          );
-
-        const taxAmount = 0;
-
-        const total =
-          roundCurrency(
-            totalBeforeShipping +
-              shippingCost +
-              taxAmount,
-          );
-
-        for (
-          const cartItem of
-          cartWithItems.items
-        ) {
-          const inventoryUpdate =
-            await transaction.product.updateMany({
-              where: {
-                id:
-                  cartItem.productId,
-
-                status:
-                  ProductStatus.ACTIVE,
-
-                stockQuantity: {
-                  gte:
-                    cartItem.quantity,
-                },
-              },
-
-              data: {
-                stockQuantity: {
-                  decrement:
-                    cartItem.quantity,
-                },
-              },
-            });
-
-          if (
-            inventoryUpdate.count !==
-            1
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "INSUFFICIENT_STOCK",
-              message:
-                `${cartItem.product.name} is no longer available in the requested quantity.`,
-            });
-          }
-        }
-
-        if (coupon) {
-          const couponUsageUpdate =
-            await transaction.coupon.updateMany({
-              where: {
-                id: coupon.id,
-                isActive: true,
-                minimumSubtotal: {
-                  lte: subtotal,
-                },
-                ...(coupon.usageLimit ===
-                null
-                  ? {}
-                  : {
-                      usageCount: {
-                        lt:
-                          coupon.usageLimit,
-                      },
-                    }),
-                AND: [
-                  {
-                    OR: [
-                      {
-                        startsAt:
-                          null,
-                      },
-                      {
-                        startsAt: {
-                          lte:
-                            couponEvaluatedAt,
-                        },
-                      },
-                    ],
-                  },
-                  {
-                    OR: [
-                      {
-                        expiresAt:
-                          null,
-                      },
-                      {
-                        expiresAt: {
-                          gte:
-                            couponEvaluatedAt,
-                        },
-                      },
-                    ],
-                  },
-                ],
-              },
-
-              data: {
-                usageCount: {
-                  increment: 1,
-                },
-              },
-            });
-
-          if (
-            couponUsageUpdate.count !==
-            1
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code:
-                "CART_COUPON_INVALID",
-              message:
-                "The applied coupon is no longer valid. Review your cart before checkout.",
-            });
-          }
-        }
-
-        const order =
-          await transaction.order.create({
-            data: {
-              orderNumber:
-                createOrderNumber(),
-
-              userId,
-
-              addressId:
-                resolvedAddress.addressId,
-
-              couponId:
-                coupon?.id ?? null,
-
-              status:
-                OrderStatus.CONFIRMED,
-
-              paymentStatus:
-                information.paymentMethod ===
-                "CASH_ON_DELIVERY"
-                  ? PaymentStatus.PENDING
-                  : PaymentStatus.PENDING,
-
-              paymentMethod:
-                information.paymentMethod,
-
-              shippingMethod:
-                information.shippingMethod,
-
-              customerEmail:
-                user.email,
-
-              customerPhone:
-                resolvedAddress.address
-                  .phone,
-
-              customerName:
-                resolvedAddress.address
-                  .recipientName,
-
-              deliveryAddress:
-                resolvedAddress.address,
-
-              subtotal:
-                subtotal,
-
-              discountAmount:
-                discountAmount,
-
-              shippingCost,
-
-              taxAmount,
-
-              total,
-
-              notes:
-                information.notes ??
-                null,
-
-              confirmedAt:
-                new Date(),
-
-              items: {
-                create: orderItems,
-              },
-            },
-          });
-
-        await transaction.cartItem.deleteMany({
-          where: {
-            cartId:
-              cartWithItems.id,
-          },
-        });
-
-        await transaction.cart.update({
-          where: {
-            id:
-              cartWithItems.id,
-          },
-
-          data: {
-            appliedCouponCode:
-              null,
-          },
-        });
-
-        return order;
+  const inventoryUpdate =
+    await transaction.product.updateMany({
+      where: {
+        id: product.id,
+        status:
+          ProductStatus.ACTIVE,
+        stockQuantity: {
+          gte:
+            directPurchase.quantity,
+        },
       },
-      {
-        isolationLevel:
-          Prisma.TransactionIsolationLevel
-            .Serializable,
-      },
-    )
-    .catch((error: unknown) => {
-      if (
-        isTransactionConflict(
-          error,
-        )
-      ) {
-        throw new ApiError({
-          statusCode: 409,
-          code:
-            "CHECKOUT_RETRY_REQUIRED",
-          message:
-            "Your cart changed while the order was being placed. Review it and try again.",
-        });
-      }
 
-      throw error;
+      data: {
+        stockQuantity: {
+          decrement:
+            directPurchase.quantity,
+        },
+      },
     });
 
-  return getOrderDetails({
-    userId,
-    orderId:
-      createdOrder.id,
+  if (
+    inventoryUpdate.count !==
+    1
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        "INSUFFICIENT_STOCK",
+      message:
+        `${product.name} is currently unavailable.`,
+    });
+  }
+
+  return transaction.order.create({
+    data: {
+      orderNumber:
+        createOrderNumber(),
+
+      userId,
+
+      addressId:
+        resolvedAddress.addressId,
+
+      couponId: null,
+
+      status:
+        OrderStatus.CONFIRMED,
+
+      paymentStatus:
+        PaymentStatus.PENDING,
+
+      paymentMethod:
+        information.paymentMethod,
+
+      shippingMethod:
+        information.shippingMethod,
+
+      customerEmail:
+        email,
+
+      customerPhone:
+        resolvedAddress.address
+          .phone,
+
+      customerName:
+        resolvedAddress.address
+          .recipientName,
+
+      deliveryAddress:
+        resolvedAddress.address,
+
+      subtotal,
+      discountAmount: 0,
+      shippingCost,
+      taxAmount,
+      total,
+
+      notes:
+        information.notes ??
+        null,
+
+      confirmedAt:
+        new Date(),
+
+      items: {
+        create: {
+          productId:
+            product.id,
+
+          productName:
+            product.name,
+
+          productSlug:
+            product.slug,
+
+          sku:
+            product.sku,
+
+          quantity:
+            directPurchase.quantity,
+
+          unitPrice:
+            product.price,
+
+          lineTotal:
+            subtotal,
+        },
+      },
+    },
   });
+}
+
+async function createCartOrder(
+  transaction: Prisma.TransactionClient,
+  { id: userId, email }: OrderCustomer,
+  information: CreateOrderBody,
+  resolvedAddress: ResolvedOrderAddress,
+) {
+  const cartWithItems =
+    await transaction.cart.findFirst({
+      where: {
+        userId,
+      },
+
+      orderBy: {
+        createdAt: "asc",
+      },
+
+      include: {
+        items: {
+          include: {
+            product: true,
+          },
+        },
+      },
+    });
+
+  if (
+    !cartWithItems ||
+    cartWithItems.items.length === 0
+  ) {
+    throw new ApiError({
+      statusCode: 400,
+      code: "EMPTY_CART",
+      message:
+        "Add products before placing an order.",
+    });
+  }
+
+  for (
+    const cartItem of
+    cartWithItems.items
+  ) {
+    if (
+      cartItem.product.status !==
+      ProductStatus.ACTIVE
+    ) {
+      throw new ApiError({
+        statusCode: 409,
+        code:
+          "PRODUCT_UNAVAILABLE",
+        message:
+          `${cartItem.product.name} is no longer available.`,
+      });
+    }
+
+    if (
+      cartItem.quantity >
+      cartItem.product
+        .stockQuantity
+    ) {
+      throw new ApiError({
+        statusCode: 409,
+        code:
+          "INSUFFICIENT_STOCK",
+        message:
+          `Only ${cartItem.product.stockQuantity} units of ${cartItem.product.name} are currently available.`,
+      });
+    }
+  }
+
+  const orderItems =
+    cartWithItems.items.map(
+      (cartItem) => {
+        const unitPrice =
+          cartItem.product.price.toNumber();
+
+        return {
+          productId:
+            cartItem.productId,
+          productName:
+            cartItem.product.name,
+          productSlug:
+            cartItem.product.slug,
+          sku:
+            cartItem.product.sku,
+          quantity:
+            cartItem.quantity,
+          unitPrice,
+          lineTotal:
+            roundCurrency(
+              unitPrice *
+                cartItem.quantity,
+            ),
+        };
+      },
+    );
+
+  const subtotal =
+    roundCurrency(
+      orderItems.reduce(
+        (sum, item) =>
+          sum +
+          item.lineTotal,
+        0,
+      ),
+    );
+
+  const couponEvaluatedAt =
+    new Date();
+
+  const couponEvaluation =
+    await evaluateCoupon(
+      cartWithItems.appliedCouponCode,
+      subtotal,
+      transaction,
+      couponEvaluatedAt,
+    );
+
+  if (
+    cartWithItems.appliedCouponCode &&
+    !couponEvaluation?.isValid
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        "CART_COUPON_INVALID",
+      message:
+        couponEvaluation?.message ??
+        "The applied coupon is no longer valid. Review your cart before checkout.",
+    });
+  }
+
+  const coupon =
+    cartWithItems.appliedCouponCode
+      ? await transaction.coupon.findUnique({
+          where: {
+            code:
+              cartWithItems.appliedCouponCode,
+          },
+        })
+      : null;
+
+  if (
+    cartWithItems.appliedCouponCode &&
+    !coupon
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        "CART_COUPON_INVALID",
+      message:
+        "The applied coupon no longer exists. Review your cart before checkout.",
+    });
+  }
+
+  const discountAmount =
+    couponEvaluation?.isValid
+      ? couponEvaluation.discountAmount
+      : 0;
+
+  const totalBeforeShipping =
+    roundCurrency(
+      Math.max(
+        subtotal -
+          discountAmount,
+        0,
+      ),
+    );
+
+  const shippingCost =
+    getShippingCost(
+      information.shippingMethod,
+      subtotal,
+    );
+
+  const taxAmount = 0;
+
+  const total =
+    roundCurrency(
+      totalBeforeShipping +
+        shippingCost +
+        taxAmount,
+    );
+
+  for (
+    const cartItem of
+    cartWithItems.items
+  ) {
+    const inventoryUpdate =
+      await transaction.product.updateMany({
+        where: {
+          id:
+            cartItem.productId,
+
+          status:
+            ProductStatus.ACTIVE,
+
+          stockQuantity: {
+            gte:
+              cartItem.quantity,
+          },
+        },
+
+        data: {
+          stockQuantity: {
+            decrement:
+              cartItem.quantity,
+          },
+        },
+      });
+
+    if (
+      inventoryUpdate.count !==
+      1
+    ) {
+      throw new ApiError({
+        statusCode: 409,
+        code:
+          "INSUFFICIENT_STOCK",
+        message:
+          `${cartItem.product.name} is no longer available in the requested quantity.`,
+      });
+    }
+  }
+
+  if (coupon) {
+    const couponUsageUpdate =
+      await transaction.coupon.updateMany({
+        where: {
+          id: coupon.id,
+          isActive: true,
+          minimumSubtotal: {
+            lte: subtotal,
+          },
+          ...(coupon.usageLimit ===
+          null
+            ? {}
+            : {
+                usageCount: {
+                  lt:
+                    coupon.usageLimit,
+                },
+              }),
+          AND: [
+            {
+              OR: [
+                {
+                  startsAt:
+                    null,
+                },
+                {
+                  startsAt: {
+                    lte:
+                      couponEvaluatedAt,
+                  },
+                },
+              ],
+            },
+            {
+              OR: [
+                {
+                  expiresAt:
+                    null,
+                },
+                {
+                  expiresAt: {
+                    gte:
+                      couponEvaluatedAt,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+
+        data: {
+          usageCount: {
+            increment: 1,
+          },
+        },
+      });
+
+    if (
+      couponUsageUpdate.count !==
+      1
+    ) {
+      throw new ApiError({
+        statusCode: 409,
+        code:
+          "CART_COUPON_INVALID",
+        message:
+          "The applied coupon is no longer valid. Review your cart before checkout.",
+      });
+    }
+  }
+
+  const order =
+    await transaction.order.create({
+      data: {
+        orderNumber:
+          createOrderNumber(),
+
+        userId,
+
+        addressId:
+          resolvedAddress.addressId,
+
+        couponId:
+          coupon?.id ?? null,
+
+        status:
+          OrderStatus.CONFIRMED,
+
+        paymentStatus: PaymentStatus.PENDING,
+
+        paymentMethod:
+          information.paymentMethod,
+
+        shippingMethod:
+          information.shippingMethod,
+
+        customerEmail:
+          email,
+
+        customerPhone:
+          resolvedAddress.address
+            .phone,
+
+        customerName:
+          resolvedAddress.address
+            .recipientName,
+
+        deliveryAddress:
+          resolvedAddress.address,
+
+        subtotal:
+          subtotal,
+
+        discountAmount:
+          discountAmount,
+
+        shippingCost,
+
+        taxAmount,
+
+        total,
+
+        notes:
+          information.notes ??
+          null,
+
+        confirmedAt:
+          new Date(),
+
+        items: {
+          create: orderItems,
+        },
+      },
+    });
+
+  await transaction.cartItem.deleteMany({
+    where: {
+      cartId:
+        cartWithItems.id,
+    },
+  });
+
+  await transaction.cart.update({
+    where: {
+      id:
+        cartWithItems.id,
+    },
+
+    data: {
+      appliedCouponCode:
+        null,
+    },
+  });
+
+  return order;
 }
 
 export async function getOrders(

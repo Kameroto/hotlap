@@ -96,13 +96,7 @@ export const createOrderBodySchema =
       "EXPRESS",
     ]),
 
-    paymentMethod: z.enum([
-      "CASH_ON_DELIVERY",
-      "UPI",
-      "CARD",
-      "NET_BANKING",
-      "WALLET",
-    ]),
+    paymentMethod: z.literal("CASH_ON_DELIVERY"),
 
     notes: z
       .string()
@@ -153,3 +147,5 @@ export type OrderIdParams =
   z.infer<
     typeof orderIdParamsSchema
   >;
+
+export const orderIdempotencyKeySchema = z.uuid().toLowerCase();

@@ -79,6 +79,7 @@ model User {
   wishlistItems WishlistItem[]
   carts         Cart[]
   sessions      Session[]
+  orderRequests OrderRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -339,6 +340,7 @@ model Order {
   address Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
   coupon  Coupon?  @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items   OrderItem[]
+  request OrderRequest?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -348,6 +350,19 @@ model Order {
   @@index([paymentStatus])
   @@index([placedAt])
   @@map("orders")
+}
+
+model OrderRequest {
+  userId      String
+  key         String @db.Uuid
+  requestHash String @db.Char(64)
+  orderId     String? @unique
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@id([userId, key])
+  @@map("order_requests")
 }
 
 model OrderItem {
