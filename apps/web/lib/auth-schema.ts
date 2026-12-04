@@ -69,26 +69,13 @@ export const registerSchema = z
         "Enter a valid 10-digit Indian mobile number.",
       ),
 
-    password: passwordSchema,
-
-    confirmPassword: z.string(),
-
     acceptTerms: z
       .boolean()
       .refine(
         (accepted) => accepted,
         "You must accept the terms and privacy policy.",
       ),
-  })
-  .refine(
-    (values) =>
-      values.password ===
-      values.confirmPassword,
-    {
-      message: "Passwords do not match.",
-      path: ["confirmPassword"],
-    },
-  );
+  });
 
 export type RegisterFormValues = z.infer<
   typeof registerSchema

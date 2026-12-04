@@ -4,7 +4,6 @@ import {
   hydrateAuthentication,
   loginUser,
   logoutUser,
-  registerUser,
   setTerminalAuthenticationFailureHandler,
   updateAccountProfile,
 } from "@/lib/api/client";
@@ -12,7 +11,6 @@ import {
 import type {
   LoginRequest,
   PublicUser,
-  RegisterRequest,
   UpdateProfileRequest,
 } from "@/lib/api/types";
 
@@ -33,10 +31,6 @@ type AuthState = {
 
   login: (
     credentials: LoginRequest,
-  ) => Promise<PublicUser>;
-
-  register: (
-    information: RegisterRequest,
   ) => Promise<PublicUser>;
 
   updateProfile: (
@@ -126,38 +120,6 @@ export const useAuthStore =
       try {
         const authentication =
           await loginUser(credentials);
-
-        set({
-          user: authentication.user,
-          status: "authenticated",
-          hasInitialized: true,
-          initializationError: null,
-        });
-
-        return authentication.user;
-      } catch (error) {
-        set({
-          user: null,
-          status: "unauthenticated",
-          hasInitialized: true,
-          initializationError: null,
-        });
-
-        throw error;
-      }
-    },
-
-    register: async (information) => {
-      set({
-        status: "loading",
-        initializationError: null,
-      });
-
-      try {
-        const authentication =
-          await registerUser(
-            information,
-          );
 
         set({
           user: authentication.user,

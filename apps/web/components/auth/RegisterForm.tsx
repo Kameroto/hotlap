@@ -3,11 +3,8 @@
 import { useState } from "react";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import {
-  Eye,
-  EyeOff,
   UserPlus,
 } from "lucide-react";
 
@@ -17,7 +14,6 @@ import {
 } from "react-hook-form";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
@@ -26,8 +22,7 @@ import {
   type RegisterFormValues,
 } from "@/lib/auth-schema";
 
-import { ApiClientError } from "@/lib/api/client";
-import { useAuthStore } from "@/store/auth-store";
+import { ApiClientError, registerUser } from "@/lib/api/client";
 
 type FieldErrorMessageProps = {
   error?: FieldError;
@@ -53,19 +48,7 @@ const inputClassName =
   "mt-2 h-11 w-full rounded-lg border bg-background px-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20";
 
 export default function RegisterForm() {
-  const router = useRouter();
-
-  const registerCustomer = useAuthStore(
-    (state) => state.register,
-  );
-
-  const [showPassword, setShowPassword] =
-    useState(false);
-
-  const [
-    showConfirmPassword,
-    setShowConfirmPassword,
-  ] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const [
     submissionError,
@@ -87,8 +70,6 @@ export default function RegisterForm() {
       lastName: "",
       email: "",
       phone: "",
-      password: "",
-      confirmPassword: "",
       acceptTerms: false,
     },
   });
@@ -99,20 +80,14 @@ export default function RegisterForm() {
     setSubmissionError(null);
 
     try {
-      await registerCustomer({
+      await registerUser({
         firstName: values.firstName,
         lastName: values.lastName,
         email: values.email,
         phone: values.phone,
-        password: values.password,
       });
 
-      toast.success(
-        "Your HotLap account has been created.",
-      );
-
-      router.replace("/account");
-      router.refresh();
+      setSubmitted(true);
     } catch (error) {
       const message =
         error instanceof ApiClientError
@@ -121,6 +96,13 @@ export default function RegisterForm() {
 
       setSubmissionError(message);
     }
+  }
+
+  if (submitted) {
+    return <div className="space-y-4">
+      <p role="status">If registration can proceed, check your email for instructions to set your password.</p>
+      <Link href="/login" className="underline">Return to Login</Link>
+    </div>;
   }
 
   return (
@@ -235,117 +217,6 @@ export default function RegisterForm() {
         <FieldErrorMessage
           id="register-phone-error"
           error={errors.phone}
-        />
-      </div>
-
-      <div>
-        <label
-          htmlFor="register-password"
-          className="text-sm font-medium"
-        >
-          Password
-        </label>
-
-        <div className="relative">
-          <input
-            id="register-password"
-            type={
-              showPassword
-                ? "text"
-                : "password"
-            }
-            autoComplete="new-password"
-            className={`${inputClassName} pr-11`}
-            aria-invalid={Boolean(errors.password)}
-            aria-describedby={errors.password ? "register-password-hint register-password-error" : "register-password-hint"}
-            {...register("password")}
-          />
-
-          <button
-            type="button"
-            onClick={() =>
-              setShowPassword(
-                (currentValue) =>
-                  !currentValue,
-              )
-            }
-            aria-label={
-              showPassword
-                ? "Hide password"
-                : "Show password"
-            }
-            className="absolute top-1/2 right-2 mt-1 grid size-8 -translate-y-1/2 place-items-center rounded text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary hover:text-foreground"
-          >
-            {showPassword ? (
-              <EyeOff className="h-5 w-5" />
-            ) : (
-              <Eye className="h-5 w-5" />
-            )}
-          </button>
-        </div>
-
-        <FieldErrorMessage
-          id="register-password-error"
-            error={errors.password}
-        />
-
-        <p id="register-password-hint" className="hotlap-supporting-text mt-2 leading-5 text-muted-foreground">
-          Use at least 8 characters with uppercase,
-          lowercase, and a number.
-        </p>
-      </div>
-
-      <div>
-        <label
-          htmlFor="register-confirm-password"
-          className="text-sm font-medium"
-        >
-          Confirm password
-        </label>
-
-        <div className="relative">
-          <input
-            id="register-confirm-password"
-            type={
-              showConfirmPassword
-                ? "text"
-                : "password"
-            }
-            autoComplete="new-password"
-            className={`${inputClassName} pr-11`}
-            aria-invalid={Boolean(errors.confirmPassword)}
-            aria-describedby={errors.confirmPassword ? "register-confirm-password-error" : undefined}
-            {...register(
-              "confirmPassword",
-            )}
-          />
-
-          <button
-            type="button"
-            onClick={() =>
-              setShowConfirmPassword(
-                (currentValue) =>
-                  !currentValue,
-              )
-            }
-            aria-label={
-              showConfirmPassword
-                ? "Hide confirmation password"
-                : "Show confirmation password"
-            }
-            className="absolute top-1/2 right-2 mt-1 grid size-8 -translate-y-1/2 place-items-center rounded text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary hover:text-foreground"
-          >
-            {showConfirmPassword ? (
-              <EyeOff className="h-5 w-5" />
-            ) : (
-              <Eye className="h-5 w-5" />
-            )}
-          </button>
-        </div>
-
-        <FieldErrorMessage
-          id="register-confirm-password-error"
-          error={errors.confirmPassword}
         />
       </div>
 

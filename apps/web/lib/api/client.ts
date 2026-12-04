@@ -800,32 +800,10 @@ export async function loginUser(
   );
 }
 
-export async function registerUser(
-  request: RegisterRequest,
-): Promise<AuthenticationResponse> {
-  const response =
-    await performRequest<AuthenticationResponse>(
-      "/auth/register",
-      {
-        method: "POST",
-
-        body:
-          JSON.stringify(
-            request,
-          ),
-      },
-      {
-        includeAuthentication:
-          false,
-
-        retryAfterRefresh:
-          false,
-      },
-    );
-
-  authEpoch += 1;
-  return completeAuthentication(
-    response,
+export function registerUser(request: RegisterRequest): Promise<MessageResponse> {
+  return performRequest(
+    "/auth/register", { method: "POST", body: JSON.stringify(request) },
+    { includeAuthentication: false, retryAfterRefresh: false },
   );
 }
 
