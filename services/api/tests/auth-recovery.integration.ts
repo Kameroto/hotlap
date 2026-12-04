@@ -42,8 +42,16 @@ function bearer(response: { json(): { accessToken: string } }) {
 
 async function register() {
   const user = credentials();
-  const result = await post("/register", user);
-  assert.equal(result.statusCode, 201);
+  const index = deliveries.length;
+  const pending = await post("/register", { ...user, role: "ADMIN" });
+  assert.equal(pending.statusCode, 202);
+  assert.equal(pending.headers["set-cookie"], undefined);
+  const token = await tokenFor(user.email, index);
+  assert.equal((await post("/login", { email: user.email, password: user.password })).statusCode, 401);
+  assert.equal((await post("/password-reset/confirm", { token, password: user.password })).statusCode, 200);
+  const result = await post("/login", { email: user.email, password: user.password });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().user.role, "CUSTOMER");
   return { user, result, id: result.json().user.id as string };
 }
 
@@ -66,7 +74,7 @@ async function tokenFor(recipient: string, afterIndex: number) {
 
 test("registration, login, rotation, expiry and logout enforce current sessions", async () => {
   const { user, result, id } = await register();
-  assert.equal((await post("/register", { ...user, email: user.email.toUpperCase() })).statusCode, 409);
+  assert.equal((await post("/register", { ...user, email: user.email.toUpperCase() })).statusCode, 202);
   const invalid = await post("/login", { email: user.email, password: "wrong" });
   const absent = await post("/login", { email: credentials().email, password: "wrong" });
   assert.equal(invalid.statusCode, 401);

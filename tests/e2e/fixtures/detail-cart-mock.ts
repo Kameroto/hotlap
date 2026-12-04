@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { recoveryRequestSchema, recoveryConfirmationSchema } from '../../../services/api/src/auth/auth-schemas';
+import { registerBodySchema, recoveryRequestSchema, recoveryConfirmationSchema } from '../../../services/api/src/auth/auth-schemas';
 import { acceptanceOrder, acceptanceOrderId } from './acceptance-account';
 import { createOrderBodySchema, orderIdempotencyKeySchema } from '../../../services/api/src/orders/order-schemas';
 import type { AuthenticationResponse, ServerCart } from '../../../apps/web/lib/api/types';
@@ -59,6 +59,7 @@ export function identifyDetailMockRequest(
   const json = headers['content-type']?.split(';')[0] === 'application/json';
   const browserOrigin = headers.origin === detailStorefrontOrigin;
   if (options.acceptanceRecovery && !options.authenticated && browserOrigin && json && method === 'POST' && !headers.authorization) {
+    if (url.pathname === '/api/v1/auth/register') return 'registration';
     if (url.pathname === '/api/v1/auth/password-reset/request') return 'recovery-request';
     if (url.pathname === '/api/v1/auth/password-reset/confirm') return 'recovery-confirm';
   }
@@ -119,7 +120,14 @@ export const syntheticRecovery = {
   expiredToken: 'B'.repeat(43), password: 'SyntheticAfter456',
 };
 
-export function mockRecovery(operation: 'recovery-request' | 'recovery-confirm', body: unknown) {
+export function mockRecovery(operation: 'registration' | 'recovery-request' | 'recovery-confirm', body: unknown) {
+  if (operation === 'registration') {
+    const parsed = registerBodySchema.safeParse(body);
+    if (parsed.success && isDeepStrictEqual(parsed.data, {
+      email: syntheticRecovery.email, firstName: 'Synthetic', lastName: 'Customer', phone: '9000000000',
+    })) return { status: 202, body: { message: 'Synthetic registration accepted.' } };
+    return;
+  }
   if (operation === 'recovery-request') {
     const parsed = recoveryRequestSchema.safeParse(body);
     if (parsed.success && parsed.data.email === syntheticRecovery.email) {

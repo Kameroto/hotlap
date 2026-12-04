@@ -219,7 +219,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
           cors['x-cart-token'] = detailGuestToken;
           cors['access-control-expose-headers'] = 'x-cart-token';
         }
-        if (detailMock === 'recovery-request' || detailMock === 'recovery-confirm') {
+        if (detailMock === 'registration' || detailMock === 'recovery-request' || detailMock === 'recovery-confirm') {
           let body: unknown;
           try { body = request.postDataJSON(); } catch { body = undefined; }
           const result = !request.isNavigationRequest() && request.resourceType() === 'fetch' &&

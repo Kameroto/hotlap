@@ -237,7 +237,17 @@ test.describe('authenticated checkout presentation', () => {
 test.describe('synthetic account recovery', () => {
   test.use({ detailCartOptions: { acceptanceRecovery: true, cartRegression: {} } });
 
-  test('password recovery presents generic feedback, expiry and confirmation', async ({ page, catalogueSafety }) => {
+  test('registration and password recovery present generic feedback, expiry and confirmation', async ({ page, catalogueSafety }) => {
+    await open(page, '/register');
+    await page.getByLabel('First name').fill('Synthetic');
+    await page.getByLabel('Last name').fill('Customer');
+    await page.getByLabel('Mobile number').fill('9000000000');
+    await page.getByLabel('Email address').fill(syntheticRecovery.email);
+    await page.getByRole('checkbox', { name: /agree to the hotlap terms/i }).check();
+    await page.getByRole('button', { name: 'Create Account' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'If registration can proceed' })).toBeVisible();
+    await expect(page).toHaveURL(/\/register$/);
+    expect(catalogueSafety.decisions.filter(decision => decision.decision === 'mock-registration')).toHaveLength(1);
     await open(page, '/forgot-password');
     await page.getByLabel('Email address').fill(syntheticRecovery.email);
     await page.getByRole('button', { name: 'Send Reset Link' }).click();
