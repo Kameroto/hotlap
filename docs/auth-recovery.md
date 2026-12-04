@@ -21,9 +21,8 @@ tokens without a session claim require refresh or sign-in after rollout.
 
 Account Settings continues to expose Profile, Addresses and Orders. No
 preference fields are added. The previous sign-in persistence checkbox was
-removed because it had no effect. Registration still reports duplicate
-emails explicitly. Hiding that outside recovery would require an email
-verification-based registration flow.
+removed because it had no effect. Step 211 replaced immediate signup with generic responses and
+email proof before activation. See [administrative and application security](security.md).
 
 ## Configuration and deployment dependencies
 
