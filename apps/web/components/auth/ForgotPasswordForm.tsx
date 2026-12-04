@@ -16,6 +16,7 @@ import {
 
 import { zodResolver } from "@hookform/resolvers/zod";
 
+import { requestPasswordReset } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 
 import {
@@ -35,7 +36,7 @@ function FieldErrorMessage({
   }
 
   return (
-    <p className="mt-1 text-sm text-red-600">
+    <p id="forgot-email-error" className="mt-1 text-sm text-red-400">
       {error.message}
     </p>
   );
@@ -44,6 +45,7 @@ function FieldErrorMessage({
 export default function ForgotPasswordForm() {
   const [requestComplete, setRequestComplete] =
     useState(false);
+  const [requestError, setRequestError] = useState(false);
 
   const {
     register,
@@ -65,16 +67,13 @@ export default function ForgotPasswordForm() {
   async function submitRequest(
     values: ForgotPasswordFormValues,
   ) {
-    await new Promise((resolve) => {
-      window.setTimeout(resolve, 600);
-    });
-
-    console.info(
-      "Temporary password reset request",
-      values,
-    );
-
-    setRequestComplete(true);
+    setRequestError(false);
+    try {
+      await requestPasswordReset(values.email);
+      setRequestComplete(true);
+    } catch {
+      setRequestError(true);
+    }
   }
 
   if (requestComplete) {
@@ -87,9 +86,7 @@ export default function ForgotPasswordForm() {
         </h2>
 
         <p className="mt-2 text-sm leading-6">
-          In production, HotLap will send a secure,
-          time-limited password reset link when the
-          account exists.
+          If an eligible account exists, password reset instructions will be sent.
         </p>
 
         <Link
@@ -128,6 +125,8 @@ export default function ForgotPasswordForm() {
             autoComplete="email"
             placeholder="you@example.com"
             className="mt-2 h-11 w-full rounded-lg border bg-background pr-3 pl-10 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={errors.email ? "forgot-email-error" : undefined}
             {...register("email")}
           />
         </div>
@@ -136,6 +135,8 @@ export default function ForgotPasswordForm() {
           error={errors.email}
         />
       </div>
+
+      {requestError && <p role="alert" className="text-sm text-red-400">Unable to request a reset link. Try again later.</p>}
 
       <Button
         type="submit"

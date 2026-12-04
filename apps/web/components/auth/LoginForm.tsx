@@ -85,7 +85,6 @@ export default function LoginForm() {
     defaultValues: {
       email: "",
       password: "",
-      rememberMe: false,
     },
   });
 
@@ -230,17 +229,6 @@ export default function LoginForm() {
             error={errors.password}
         />
       </div>
-
-      <label className="flex items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          {...register("rememberMe")}
-        />
-
-        <span>
-          Keep me signed in on this device
-        </span>
-      </label>
 
       <Button
         type="submit"

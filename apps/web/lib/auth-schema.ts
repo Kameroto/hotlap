@@ -6,6 +6,7 @@ const passwordSchema = z
     8,
     "Password must contain at least 8 characters.",
   )
+  .max(128, "Password cannot exceed 128 characters.")
   .regex(
     /[A-Z]/,
     "Password must contain at least one uppercase letter.",
@@ -30,7 +31,6 @@ export const loginSchema = z.object({
     .string()
     .min(1, "Enter your password."),
 
-  rememberMe: z.boolean(),
 });
 
 export type LoginFormValues = z.infer<
@@ -107,3 +107,12 @@ export type ForgotPasswordFormValues =
   z.infer<
     typeof forgotPasswordSchema
   >;
+
+export const resetPasswordSchema = z.object({
+  password: passwordSchema,
+  confirmation: z.string().min(1, "Confirm your password."),
+}).refine(values => values.password === values.confirmation, {
+  path: ["confirmation"], message: "Passwords do not match.",
+});
+
+export type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>;

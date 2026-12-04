@@ -14,7 +14,7 @@ export default function ForgotPasswordPage() {
     <AuthShell
       eyebrow="Account recovery"
       title="Reset your password"
-      description="Enter your account email and we’ll send password reset instructions once the backend email service is connected."
+      description="Enter the email address associated with your account to request password reset instructions."
     >
       <ForgotPasswordForm />
     </AuthShell>

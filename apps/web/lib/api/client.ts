@@ -30,6 +30,8 @@ export const GUEST_CART_TOKEN_STORAGE_KEY =
   "hotlap-guest-cart-token";
 
 let accessToken: string | null = null;
+let authEpoch = 0;
+let refreshRequest: Promise<AuthenticationResponse> | undefined;
 
 let terminalAuthenticationFailureHandler:
   | (() => void)
@@ -43,6 +45,7 @@ export function setTerminalAuthenticationFailureHandler(
 }
 
 function handleTerminalAuthenticationFailure(): void {
+  authEpoch += 1;
   setAccessToken(null);
   terminalAuthenticationFailureHandler?.();
 }
@@ -296,29 +299,22 @@ async function performRequest<T>(
   return responseBody as T;
 }
 
-async function refreshSessionRequest(): Promise<
-  AuthenticationResponse
-> {
-  const response =
-    await performRequest<AuthenticationResponse>(
-      "/auth/refresh",
-      {
-        method: "POST",
-      },
-      {
-        includeAuthentication:
-          false,
-
-        retryAfterRefresh:
-          false,
-      },
-    );
-
-  setAccessToken(
-    response.accessToken,
-  );
-
-  return response;
+function refreshSessionRequest(): Promise<AuthenticationResponse> {
+  if (refreshRequest) return refreshRequest;
+  const epoch = authEpoch;
+  const pending = performRequest<AuthenticationResponse>(
+    "/auth/refresh", { method: "POST" }, { includeAuthentication: false, retryAfterRefresh: false },
+  ).then(response => {
+    if (epoch !== authEpoch) {
+      throw new ApiClientError({ statusCode: 409, code: "AUTH_SESSION_CHANGED", message: "Your session changed. Try again." });
+    }
+    setAccessToken(response.accessToken);
+    return response;
+  }).finally(() => {
+    if (refreshRequest === pending) refreshRequest = undefined;
+  });
+  refreshRequest = pending;
+  return pending;
 }
 
 export async function apiRequest<T>(
@@ -330,6 +326,8 @@ export async function apiRequest<T>(
     options.retryAfterRefresh ??
     true;
 
+  const epoch = authEpoch;
+  const attemptedToken = accessToken;
   try {
     return await performRequest<T>(
       path,
@@ -345,15 +343,15 @@ export async function apiRequest<T>(
         false &&
       retryAfterRefresh;
 
-    if (!shouldRefresh) {
+    if (!shouldRefresh || epoch !== authEpoch) {
       throw error;
     }
 
     try {
-      await refreshSessionRequest();
+      if (attemptedToken === accessToken) await refreshSessionRequest();
     } catch (refreshError) {
       if (
-        refreshError instanceof ApiClientError &&
+        epoch === authEpoch && refreshError instanceof ApiClientError &&
         refreshError.statusCode === 401
       ) {
         handleTerminalAuthenticationFailure();
@@ -361,6 +359,8 @@ export async function apiRequest<T>(
 
       throw refreshError;
     }
+
+    if (epoch !== authEpoch) throw error;
 
     try {
       return await performRequest<T>(
@@ -375,7 +375,7 @@ export async function apiRequest<T>(
       );
     } catch (retryError) {
       if (
-        retryError instanceof ApiClientError &&
+        epoch === authEpoch && retryError instanceof ApiClientError &&
         retryError.statusCode === 401
       ) {
         handleTerminalAuthenticationFailure();
@@ -794,6 +794,7 @@ export async function loginUser(
       },
     );
 
+  authEpoch += 1;
   return completeAuthentication(
     response,
   );
@@ -822,6 +823,7 @@ export async function registerUser(
       },
     );
 
+  authEpoch += 1;
   return completeAuthentication(
     response,
   );
@@ -857,22 +859,32 @@ export async function getCurrentUser(): Promise<
 
 export async function logoutUser(): Promise<void> {
   try {
-    await performRequest<LogoutResponse>(
-      "/auth/logout",
-      {
-        method: "POST",
-      },
-      {
-        includeAuthentication:
-          false,
-
-        retryAfterRefresh:
-          false,
-      },
+    // Finish any rotation first so its response cannot restore a cleared cookie.
+    await refreshRequest?.catch(() => undefined);
+    authEpoch += 1;
+    const logout = performRequest<LogoutResponse>(
+      "/auth/logout", { method: "POST" }, { retryAfterRefresh: false },
     );
+    setAccessToken(null);
+    await logout;
   } finally {
     setAccessToken(null);
   }
+}
+
+export function requestPasswordReset(email: string): Promise<MessageResponse> {
+  return performRequest(
+    "/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email }) },
+    { includeAuthentication: false, retryAfterRefresh: false },
+  );
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await performRequest<MessageResponse>(
+    "/auth/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, password }) },
+    { includeAuthentication: false, retryAfterRefresh: false },
+  );
+  handleTerminalAuthenticationFailure();
 }
 
 export async function getAccountProfile(): Promise<
