@@ -44,7 +44,9 @@ async function customer() {
     data: {
       email: `${randomUUID()}@example.invalid`,
       passwordHash: "injection-test-only", firstName: "Synthetic", lastName: "Customer",
+      sessions: { create: { tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60_000) } },
     },
+    include: { sessions: true },
   });
 }
 
@@ -85,7 +87,7 @@ function post(user: Awaited<ReturnType<typeof customer>> | undefined, key: strin
     headers: {
       "idempotency-key": key,
       ...(user ? { authorization: `Bearer ${app.jwt.sign({
-        sub: user.id, email: user.email, role: user.role,
+        sub: user.id, sid: user.sessions[0]!.id, email: user.email, role: user.role,
       })}` } : {}),
     },
   });
@@ -119,7 +121,7 @@ test("auth, saved-address ownership, COD and user-scoped keys", async () => {
   const anotherUsersOrder = await app.inject({
     method: "GET", url: `/api/v1/orders/${a.json().order.id}`,
     headers: { authorization: `Bearer ${app.jwt.sign({
-      sub: second.id, email: second.email, role: second.role,
+      sub: second.id, sid: second.sessions[0]!.id, email: second.email, role: second.role,
     })}` },
   });
   assert.equal(anotherUsersOrder.statusCode, 404);

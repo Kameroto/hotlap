@@ -1,5 +1,5 @@
 import { acceptanceOrder, acceptanceOrderId } from '../fixtures/acceptance-account';
-import { syntheticCheckoutAddress } from '../fixtures/detail-cart-mock';
+import { syntheticCheckoutAddress, syntheticRecovery } from '../fixtures/detail-cart-mock';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
@@ -234,6 +234,36 @@ test.describe('authenticated checkout presentation', () => {
 
 });
 
+test.describe('synthetic account recovery', () => {
+  test.use({ detailCartOptions: { acceptanceRecovery: true, cartRegression: {} } });
+
+  test('password recovery presents generic feedback, expiry and confirmation', async ({ page, catalogueSafety }) => {
+    await open(page, '/forgot-password');
+    await page.getByLabel('Email address').fill(syntheticRecovery.email);
+    await page.getByRole('button', { name: 'Send Reset Link' }).click();
+    await expect(page.getByText('If an eligible account exists, password reset instructions will be sent.')).toBeVisible();
+
+    const fillPassword = async (confirmation: string) => {
+      await page.getByLabel('New password', { exact: true }).fill(syntheticRecovery.password);
+      await page.getByLabel('Confirm new password', { exact: true }).fill(confirmation);
+      await page.getByRole('button', { name: 'Update Password' }).click();
+    };
+    await open(page, `/reset-password#token=${syntheticRecovery.expiredToken}`);
+    await fillPassword(syntheticRecovery.password);
+    await expect(page.getByRole('alert').filter({ hasText: 'This reset link has expired.' })).toBeVisible();
+    await page.goto(`/reset-password#token=${syntheticRecovery.token}`);
+    await fillPassword('MismatchPassword456');
+    await expect(page.getByText('Passwords do not match.')).toBeVisible();
+    await fillPassword(syntheticRecovery.password);
+    await expect(page.getByText('Password updated. Sign in with your new password.')).toBeVisible();
+    await expect(page).toHaveURL(/\/reset-password$/);
+    await page.getByRole('link', { name: 'Return to Login' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(catalogueSafety.decisions.filter(decision => decision.decision.startsWith('mock-recovery'))
+      .map(decision => decision.decision)).toEqual(['mock-recovery-request', 'mock-recovery-confirm', 'mock-recovery-confirm']);
+  });
+});
+
 test.describe('authenticated account presentation', () => {
   test.use({ detailCartOptions: { ...syntheticCart, acceptanceAccount: true } });
   test('account settings offers keyboard navigation to existing account areas', async ({ page }, info) => {
@@ -256,6 +286,16 @@ test.describe('authenticated account presentation', () => {
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/account\/profile$/);
     await expect(page.getByLabel(/email/i)).toHaveValue('detail-fixture@example.invalid');
+    await page.goBack();
+    await addresses.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/account\/addresses$/);
+    await expect(page.getByText('No saved addresses')).toBeVisible();
+    await page.goBack();
+    await orders.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/account\/orders$/);
+    await expect(page.getByText(acceptanceOrder.orderNumber)).toBeVisible();
   });
 
   const pages = [

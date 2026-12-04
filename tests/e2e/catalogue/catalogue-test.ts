@@ -14,7 +14,7 @@ export type CanonicalRedirectObservation = {
 };
 
 import {
-  createDetailCart, detailGuestToken, detailStorefrontOrigin, identifyDetailMockRequest, isDetailProductRead, isExpectedDetailDocumentError,
+  createDetailCart, mockRecovery, detailGuestToken, detailStorefrontOrigin, identifyDetailMockRequest, isDetailProductRead, isExpectedDetailDocumentError,
   type DetailCartOptions,
 } from '../fixtures/detail-cart-mock';
 import { detailProducts } from '../fixtures/catalogue-detail-data';
@@ -50,6 +50,10 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         (testInfo.config.metadata.acceptanceSurface !== true ||
         testInfo.config.metadata.production !== true || !detailCartOptions.cartRegression)) {
       throw new Error('Interactive mocks require explicit production acceptance configuration');
+    }
+    if (detailCartOptions?.acceptanceRecovery && (testInfo.config.metadata.acceptanceSurface !== true ||
+        testInfo.config.metadata.production !== true || detailCartOptions.authenticated)) {
+      throw new Error('Recovery mocks require explicit signed-out production acceptance configuration');
     }
     const regression = detailCartOptions?.cartRegression;
     if (regression && testInfo.config.metadata.cartRegression !== true) {
@@ -214,6 +218,22 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         if (regression && !detailCart.authenticated() && ['cart', 'add', 'remove', 'update'].includes(detailMock)) {
           cors['x-cart-token'] = detailGuestToken;
           cors['access-control-expose-headers'] = 'x-cart-token';
+        }
+        if (detailMock === 'recovery-request' || detailMock === 'recovery-confirm') {
+          let body: unknown;
+          try { body = request.postDataJSON(); } catch { body = undefined; }
+          const result = !request.isNavigationRequest() && request.resourceType() === 'fetch' &&
+            request.frame() === page.mainFrame() && mockRecovery(detailMock, body);
+          if (!result) {
+            record(method, url, 'blocked');
+            unexpected.push('Rejected unexpected synthetic password recovery request');
+            await route.abort('blockedbyclient');
+            return;
+          }
+          if (result.status === 400) expectedMockErrors.set(request, 400);
+          record(method, url, `mock-${detailMock}`);
+          await route.fulfill({ status: result.status, headers: cors, json: result.body });
+          return;
         }
         if (detailMock === 'checkout') {
           let body: unknown;

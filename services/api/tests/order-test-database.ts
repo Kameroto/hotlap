@@ -51,4 +51,6 @@ export async function requireOrderTestDatabase(): Promise<void> {
   process.env.DOTENV_CONFIG_PATH = "/dev/null";
   process.env.ACCESS_TOKEN_SECRET = "synthetic-order-integrity-tests-only-secret";
   process.env.LOG_LEVEL = "silent";
+  delete process.env.PASSWORD_RESET_RELAY_URL;
+  delete process.env.PASSWORD_RESET_RELAY_TOKEN;
 }

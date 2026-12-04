@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { recoveryRequestSchema, recoveryConfirmationSchema } from '../../../services/api/src/auth/auth-schemas';
 import { acceptanceOrder, acceptanceOrderId } from './acceptance-account';
 import { createOrderBodySchema, orderIdempotencyKeySchema } from '../../../services/api/src/orders/order-schemas';
 import type { AuthenticationResponse, ServerCart } from '../../../apps/web/lib/api/types';
@@ -15,6 +16,7 @@ export type DetailCartOptions = {
   acceptanceAccount?: boolean;
   acceptanceInteraction?: 'sign-in' | 'coupon';
   acceptanceCheckout?: 'success' | 'uncertain' | 'conflict';
+  acceptanceRecovery?: boolean;
   initialQuantity?: number;
   rejectAddition?: boolean;
   holdAddition?: boolean;
@@ -56,6 +58,10 @@ export function identifyDetailMockRequest(
       (headers.origin !== undefined && headers.origin !== detailStorefrontOrigin)) return;
   const json = headers['content-type']?.split(';')[0] === 'application/json';
   const browserOrigin = headers.origin === detailStorefrontOrigin;
+  if (options.acceptanceRecovery && !options.authenticated && browserOrigin && json && method === 'POST' && !headers.authorization) {
+    if (url.pathname === '/api/v1/auth/password-reset/request') return 'recovery-request';
+    if (url.pathname === '/api/v1/auth/password-reset/confirm') return 'recovery-confirm';
+  }
   if (options.acceptanceInteraction === 'sign-in' && browserOrigin && json && method === 'POST') {
     if (url.pathname === '/api/v1/auth/login' && !options.authenticated && !headers.authorization &&
         !headers['x-cart-token']) return 'login';
@@ -106,6 +112,29 @@ const signedIn = {
 
 function rejection(status: number, code: string, message: string) {
   return { status, body: { error: 'ApiError', statusCode: status, code, message } };
+}
+
+export const syntheticRecovery = {
+  email: 'recovery-fixture@example.invalid', token: 'A'.repeat(43),
+  expiredToken: 'B'.repeat(43), password: 'SyntheticAfter456',
+};
+
+export function mockRecovery(operation: 'recovery-request' | 'recovery-confirm', body: unknown) {
+  if (operation === 'recovery-request') {
+    const parsed = recoveryRequestSchema.safeParse(body);
+    if (parsed.success && parsed.data.email === syntheticRecovery.email) {
+      return { status: 202, body: { message: 'Synthetic request accepted.' } };
+    }
+    return;
+  }
+  const parsed = recoveryConfirmationSchema.safeParse(body);
+  if (!parsed.success || parsed.data.password !== syntheticRecovery.password) return;
+  if (parsed.data.token === syntheticRecovery.expiredToken) {
+    return rejection(400, 'INVALID_PASSWORD_RESET', 'This reset link has expired.');
+  }
+  if (parsed.data.token === syntheticRecovery.token) {
+    return { status: 200, body: { message: 'Synthetic password updated.' } };
+  }
 }
 
 export const syntheticCheckoutAddress = {
