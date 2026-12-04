@@ -2,6 +2,7 @@ import type { UserRole } from "../generated/prisma/enums.js";
 
 export type AccessTokenPayload = {
   sub: string;
+  sid: string;
   email: string;
   role: UserRole;
 };

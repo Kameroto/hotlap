@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import { env } from "./config/env.js";
 
 import { accountRoutes } from "./routes/account.js";
-import { authRoutes } from "./routes/auth.js";
+import { authRoutes, type AuthRouteOptions } from "./routes/auth.js";
 import { cartRoutes } from "./routes/cart.js";
 import { categoryRoutes } from "./routes/categories.js";
 import { databaseRoutes } from "./routes/database.js";
@@ -104,7 +104,7 @@ function normalizeError(
   };
 }
 
-export async function buildApp() {
+export async function buildApp(authOptions: AuthRouteOptions = {}) {
   const logger =
     env.NODE_ENV === "development"
       ? {
@@ -234,6 +234,7 @@ export async function buildApp() {
   await app.register(
     authRoutes,
     {
+      ...authOptions,
       prefix:
         "/api/v1/auth",
     },

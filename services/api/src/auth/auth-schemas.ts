@@ -70,3 +70,12 @@ export type RegisterBody = z.infer<
 export type LoginBody = z.infer<
   typeof loginBodySchema
 >;
+
+export const recoveryRequestSchema = z.object({
+  email: z.string().trim().max(254).pipe(z.email()).transform(value => value.toLowerCase()),
+});
+
+export const recoveryConfirmationSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  password: passwordSchema,
+});

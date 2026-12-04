@@ -1,5 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
+import { verifyActiveSession } from "./authenticate.js";
 import { ApiError } from "../utils/api-error.js";
 
 export async function getOptionalUserId(
@@ -23,16 +24,6 @@ export async function getOptionalUserId(
     });
   }
 
-  try {
-    await request.jwtVerify();
-
-    return request.user.sub;
-  } catch {
-    throw new ApiError({
-      statusCode: 401,
-      code: "INVALID_ACCESS_TOKEN",
-      message:
-        "The supplied access token is invalid or expired.",
-    });
-  }
+  await verifyActiveSession(request, "INVALID_ACCESS_TOKEN");
+  return request.user.sub;
 }

@@ -79,6 +79,7 @@ model User {
   wishlistItems WishlistItem[]
   carts         Cart[]
   sessions      Session[]
+  passwordReset PasswordReset?
   orderRequests OrderRequest[]
 
   createdAt DateTime @default(now())
@@ -109,6 +110,25 @@ model Session {
   @@index([expiresAt])
   @@index([revokedAt])
   @@map("sessions")
+}
+
+model PasswordReset {
+  userId    String   @id
+  tokenHash String   @unique @db.Char(64)
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("password_resets")
+}
+
+model AuthRateLimit {
+  key       String   @id @db.Char(64)
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("auth_rate_limits")
 }
 
 model Address {

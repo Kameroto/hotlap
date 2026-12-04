@@ -75,12 +75,26 @@ const environmentSchema = z.object({
     .max(365)
     .default(30),
 
+  PASSWORD_RESET_RELAY_URL: z.url().refine(value => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && !url.search;
+  }, "Use an HTTPS relay URL with no credentials, query or fragment.").optional(),
+  PASSWORD_RESET_RELAY_TOKEN: z.string().min(32).optional(),
+
   REFRESH_COOKIE_NAME: z
     .string()
     .trim()
     .min(1)
     .default("hotlap_refresh_token"),
-});
+}).refine(
+  value => Boolean(value.PASSWORD_RESET_RELAY_URL) === Boolean(value.PASSWORD_RESET_RELAY_TOKEN),
+  { path: ["PASSWORD_RESET_RELAY_URL"], message: "Configure both password reset relay settings or neither." },
+).refine(
+  value => !value.PASSWORD_RESET_RELAY_URL || value.NODE_ENV !== "production" ||
+    value.WEB_ORIGIN.startsWith("https://"),
+  { path: ["WEB_ORIGIN"], message: "Password recovery requires an HTTPS storefront origin in production." },
+);
 
 const parsedEnvironment =
   environmentSchema.safeParse(process.env);
