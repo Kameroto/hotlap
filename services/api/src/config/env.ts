@@ -1,8 +1,9 @@
 import "dotenv/config";
 
+import { isIP } from "node:net";
 import { z } from "zod";
 
-const environmentSchema = z.object({
+export const environmentSchema = z.object({
   NODE_ENV: z
     .enum([
       "development",
@@ -27,7 +28,18 @@ const environmentSchema = z.object({
   WEB_ORIGIN: z
     .string()
     .url()
+    .refine(value => URL.canParse(value) && new URL(value).origin === value && /^https?:/.test(value),
+      "Configure an exact HTTP(S) origin with no trailing slash.")
     .default("http://localhost:3000"),
+
+  TRUSTED_PROXY_CIDRS: z.string().default("").transform(value =>
+    value.trim() ? value.split(",").map(entry => entry.trim()) : []
+  ).refine(entries => entries.every(entry => {
+    const [address, bits, extra] = entry.split("/");
+    const ip = isIP(address ?? "");
+    return ip !== 0 && extra === undefined && (bits === undefined ||
+      (/^[1-9][0-9]*$/.test(bits) && Number(bits) <= (ip === 4 ? 32 : 128)));
+  }), "Specify explicit proxy addresses or CIDRs."),
 
   LOG_LEVEL: z
     .enum([
@@ -50,8 +62,8 @@ const environmentSchema = z.object({
     )
     .refine(
       (value) =>
-        value.startsWith("postgresql://") ||
-        value.startsWith("postgres://"),
+        URL.canParse(value) && /^(postgresql|postgres):\/\//.test(value) &&
+        new URL(value).pathname.length > 1,
       "DATABASE_URL must be a PostgreSQL connection string.",
     ),
 
@@ -66,6 +78,7 @@ const environmentSchema = z.object({
     .string()
     .trim()
     .min(1)
+    .regex(/^[1-9]\d*(s|m|h)$/, "Use a positive duration in seconds, minutes or hours.")
     .default("15m"),
 
   REFRESH_TOKEN_EXPIRES_DAYS: z.coerce
@@ -85,15 +98,33 @@ const environmentSchema = z.object({
   REFRESH_COOKIE_NAME: z
     .string()
     .trim()
-    .min(1)
+    .regex(/^[A-Za-z0-9_-]+$/)
     .default("hotlap_refresh_token"),
 }).refine(
   value => Boolean(value.PASSWORD_RESET_RELAY_URL) === Boolean(value.PASSWORD_RESET_RELAY_TOKEN),
   { path: ["PASSWORD_RESET_RELAY_URL"], message: "Configure both password reset relay settings or neither." },
 ).refine(
-  value => !value.PASSWORD_RESET_RELAY_URL || value.NODE_ENV !== "production" ||
-    value.WEB_ORIGIN.startsWith("https://"),
-  { path: ["WEB_ORIGIN"], message: "Password recovery requires an HTTPS storefront origin in production." },
+  value => value.NODE_ENV !== "production" || value.WEB_ORIGIN.startsWith("https://"),
+  { path: ["WEB_ORIGIN"], message: "Production requires an HTTPS storefront origin." },
+).refine(
+  value => value.NODE_ENV !== "production" || (
+    /^[A-Za-z0-9_-]{43,}$/.test(value.ACCESS_TOKEN_SECRET) &&
+    new Set(value.ACCESS_TOKEN_SECRET).size >= 16 &&
+    !/change.?me|replace|example|placeholder/i.test(value.ACCESS_TOKEN_SECRET) &&
+    value.ACCESS_TOKEN_SECRET !== value.PASSWORD_RESET_RELAY_TOKEN
+  ),
+  { path: ["ACCESS_TOKEN_SECRET"], message: "Production requires a distinct generated base64url signing secret." },
+).refine(
+  value => value.NODE_ENV !== "production" ||
+    Number.parseInt(value.ACCESS_TOKEN_EXPIRES_IN, 10) *
+      (value.ACCESS_TOKEN_EXPIRES_IN.endsWith("h") ? 3600 : value.ACCESS_TOKEN_EXPIRES_IN.endsWith("m") ? 60 : 1) <= 3600,
+  { path: ["ACCESS_TOKEN_EXPIRES_IN"], message: "Production access tokens cannot exceed one hour." },
+).refine(
+  value => !value.PASSWORD_RESET_RELAY_TOKEN || value.NODE_ENV !== "production" ||
+    (/^[A-Za-z0-9_-]{43,}$/.test(value.PASSWORD_RESET_RELAY_TOKEN) &&
+      new Set(value.PASSWORD_RESET_RELAY_TOKEN).size >= 16 &&
+      !/change.?me|replace|example|placeholder/i.test(value.PASSWORD_RESET_RELAY_TOKEN)),
+  { path: ["PASSWORD_RESET_RELAY_TOKEN"], message: "Use a generated base64url secret for the production relay." },
 );
 
 const parsedEnvironment =

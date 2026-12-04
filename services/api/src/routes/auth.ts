@@ -4,7 +4,7 @@ import type {
   FastifyRequest,
 } from "fastify";
 
-import {
+import type {
   Prisma,
   UserRole,
 } from "../generated/prisma/client.js";
@@ -25,7 +25,6 @@ import type {
 } from "../auth/auth-types.js";
 
 import {
-  hashPassword,
   verifyPassword,
 } from "../auth/password.js";
 
@@ -225,85 +224,25 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
       return { message: "Password updated. Sign in with your new password." };
     });
 
-    app.post<{
-      Body: RegisterBody;
-      Reply: AuthenticationResponse;
-    }>(
-      "/register",
-      async (request, reply) => {
-        const parsedBody =
-          registerBodySchema.safeParse(
-            request.body,
-          );
-
-        if (!parsedBody.success) {
-          throw new ApiError({
-            statusCode: 400,
-            code: "VALIDATION_ERROR",
-            message:
-              "The registration information is invalid.",
-            details:
-              parsedBody.error.flatten()
-                .fieldErrors,
+    app.post<{ Body: RegisterBody }>("/register", async (request, reply) => {
+      const input = registerBodySchema.safeParse(request.body);
+      if (!input.success) {
+        throw new ApiError({
+          statusCode: 400, code: "VALIDATION_ERROR", message: "The registration information is invalid.",
+          details: input.error.flatten().fieldErrors,
+        });
+      }
+      const allowed = await consumeAuthBudget("register-ip", request.ip, 15) &&
+        await consumeAuthBudget("register-email", input.data.email, 3);
+      if (allowed && passwordResetDelivery) {
+        reply.raw.once("finish", () => {
+          void issuePasswordReset(input.data.email, passwordResetDelivery, input.data).catch(() => {
+            request.log.warn("Registration delivery failed");
           });
-        }
-
-        const {
-          firstName,
-          lastName,
-          email,
-          phone,
-          password,
-        } = parsedBody.data;
-
-        if (!await consumeAuthBudget("register-ip", request.ip, 15)) {
-          throw new ApiError({ statusCode: 429, code: "AUTH_RATE_LIMITED", message: "Too many attempts. Try again later." });
-        }
-        const passwordHash =
-          await hashPassword(password);
-
-        try {
-          const user =
-            await prisma.user.create({
-              data: {
-                firstName,
-                lastName,
-                email,
-                phone,
-                passwordHash,
-                role: UserRole.CUSTOMER,
-              },
-            });
-
-          const accessToken =
-            await createSession({
-              request,
-              reply,
-              user,
-            });
-
-          return reply.code(201).send({
-            accessToken,
-            user: toPublicUser(user),
-          });
-        } catch (error) {
-          if (
-            error instanceof
-              Prisma.PrismaClientKnownRequestError &&
-            error.code === "P2002"
-          ) {
-            throw new ApiError({
-              statusCode: 409,
-              code: "EMAIL_ALREADY_REGISTERED",
-              message:
-                "An account already exists for this email address.",
-            });
-          }
-
-          throw error;
-        }
-      },
-    );
+        });
+      }
+      return reply.code(202).send({ message: "If registration can proceed, check your email for instructions." });
+    });
 
     app.post<{
       Body: LoginBody;
@@ -328,7 +267,8 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
           });
         }
 
-        if (!await consumeAuthBudget("login-ip", request.ip, 40)) {
+        if (!await consumeAuthBudget("login-ip", request.ip, 40) ||
+            !await consumeAuthBudget("login-email", parsedBody.data.email, 15)) {
           throw new ApiError({ statusCode: 429, code: "AUTH_RATE_LIMITED", message: "Too many attempts. Try again later." });
         }
         const user =
@@ -339,7 +279,7 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
             },
           });
 
-        const passwordIsValid = await verifyPassword(parsedBody.data.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+        const passwordIsValid = await verifyPassword(parsedBody.data.password, user?.isActive ? user.passwordHash : DUMMY_PASSWORD_HASH);
         if (!user || !user.isActive || !passwordIsValid) {
           throw new ApiError({
             statusCode: 401,
@@ -368,6 +308,9 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
     }>(
       "/refresh",
       async (request, reply) => {
+        if (!await consumeAuthBudget("refresh-ip", request.ip, 120)) {
+          throw new ApiError({ statusCode: 429, code: "AUTH_RATE_LIMITED", message: "Too many attempts. Try again later." });
+        }
         const refreshToken =
           request.cookies[
             env.REFRESH_COOKIE_NAME

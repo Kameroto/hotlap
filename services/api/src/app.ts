@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
@@ -5,6 +6,7 @@ import Fastify from "fastify";
 
 import { env } from "./config/env.js";
 
+import { adminRoutes } from "./routes/admin.js";
 import { accountRoutes } from "./routes/account.js";
 import { authRoutes, type AuthRouteOptions } from "./routes/auth.js";
 import { cartRoutes } from "./routes/cart.js";
@@ -98,9 +100,7 @@ function normalizeError(
         ? "INTERNAL_SERVER_ERROR"
         : "REQUEST_ERROR",
 
-    message:
-      error.message ||
-      "An unexpected error occurred.",
+    message: statusCode >= 500 ? "An unexpected error occurred." : "The request could not be processed.",
   };
 }
 
@@ -133,7 +133,34 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
 
   const app = Fastify({
     logger,
-    disableRequestLogging: false,
+    disableRequestLogging: true,
+    bodyLimit: 64 * 1024,
+    requestIdHeader: false,
+    genReqId: () => randomUUID(),
+    trustProxy: env.TRUSTED_PROXY_CIDRS.length ? env.TRUSTED_PROXY_CIDRS : false,
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("x-request-id", request.id);
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("x-frame-options", "DENY");
+    reply.header("referrer-policy", "no-referrer");
+    reply.header("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
+    if (request.headers.authorization ||
+        /^\/api\/v1\/(auth|account|orders|cart|wishlist|database|admin)(?:[/?]|$)/.test(request.url)) {
+      reply.header("cache-control", "no-store");
+    }
+    if (env.NODE_ENV === "production") {
+      reply.header("strict-transport-security", "max-age=31536000");
+    }
+
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+      const origin = request.headers.origin;
+      if ((origin !== undefined && origin !== env.WEB_ORIGIN) ||
+          (!origin && request.headers["sec-fetch-site"] === "cross-site")) {
+        throw new ApiError({ statusCode: 403, code: "ORIGIN_FORBIDDEN", message: "Request origin denied." });
+      }
+    }
   });
 
   await app.register(cors, {
@@ -172,6 +199,8 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
       env.ACCESS_TOKEN_SECRET,
   });
 
+  await app.register(adminRoutes, { prefix: "/api/v1/admin" });
+
   app.get("/", async () => ({
     service:
       "HotLap API",
@@ -182,9 +211,6 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     endpoints: {
       health:
         "/api/v1/health",
-
-      database:
-        "/api/v1/database",
 
       authentication:
         "/api/v1/auth",
@@ -334,8 +360,7 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
       ) {
         request.log.error(
           {
-            error,
-
+            code: normalizedError.code,
             statusCode:
               normalizedError.statusCode,
           },
@@ -365,14 +390,11 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
           normalizedError.code,
 
         message:
-          normalizedError.statusCode >=
-            500 &&
-          env.NODE_ENV === "production"
+          normalizedError.statusCode >= 500
             ? "An unexpected error occurred."
             : normalizedError.message,
 
-        ...(normalizedError.details !==
-        undefined
+        ...(normalizedError.statusCode < 500 && normalizedError.details !== undefined
           ? {
               details:
                 normalizedError.details,

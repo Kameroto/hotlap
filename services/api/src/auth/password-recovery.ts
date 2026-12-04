@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
+import type { RegisterBody } from "./auth-schemas.js";
 import { hashPassword } from "./password.js";
 
 export type PasswordResetDelivery = (message: {
@@ -47,13 +48,23 @@ export function hashResetToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export async function issuePasswordReset(email: string, deliver: PasswordResetDelivery): Promise<void> {
+export async function issuePasswordReset(
+  email: string, deliver: PasswordResetDelivery, registration?: RegisterBody,
+): Promise<void> {
   const token = randomBytes(32).toString("base64url");
   const tokenHash = hashResetToken(token);
   const identity = await prisma.$transaction(async transaction => {
-    const [user] = await transaction.$queryRaw<{ id: string; email: string }[]>`
-      SELECT id, email FROM "users" WHERE email = ${email} AND "isActive" FOR UPDATE
+    if (registration) {
+      await transaction.user.createMany({
+        data: { ...registration, passwordHash: "pending-email-verification", isActive: false, registrationPending: true },
+        skipDuplicates: true,
+      });
+    }
+    const [user] = await transaction.$queryRaw<{ id: string; email: string; registrationPending: boolean }[]>`
+      SELECT id, email, "registrationPending" FROM "users" WHERE email = ${email}
+        AND role = 'CUSTOMER' AND ("isActive" OR "registrationPending") FOR UPDATE
     `;
+    if (registration && !user?.registrationPending) return null;
     if (!user) return null;
 
     const expiresAt = new Date(Date.now() + 30 * 60_000);
@@ -78,8 +89,9 @@ export async function confirmPasswordReset(token: string, password: string): Pro
   const passwordHash = await hashPassword(password);
 
   return prisma.$transaction(async transaction => {
-    const [user] = await transaction.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "users" WHERE id = ${reset.userId} AND "isActive" FOR UPDATE
+    const [user] = await transaction.$queryRaw<{ id: string; registrationPending: boolean }[]>`
+      SELECT id, "registrationPending" FROM "users" WHERE id = ${reset.userId}
+        AND role = 'CUSTOMER' AND ("isActive" OR "registrationPending") FOR UPDATE
     `;
     if (!user) return false;
     const now = new Date();
@@ -88,7 +100,7 @@ export async function confirmPasswordReset(token: string, password: string): Pro
     });
     if (claimed.count !== 1) return false;
 
-    await transaction.user.update({ where: { id: user.id }, data: { passwordHash } });
+    await transaction.user.update({ where: { id: user.id }, data: { passwordHash, emailVerifiedAt: now, ...(user.registrationPending ? { isActive: true, registrationPending: false } : {}) } });
     await transaction.session.updateMany({
       where: { userId: user.id, revokedAt: null }, data: { revokedAt: now },
     });

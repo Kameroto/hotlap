@@ -73,6 +73,7 @@ model User {
   role            UserRole @default(CUSTOMER)
   isActive        Boolean  @default(true)
   emailVerifiedAt DateTime?
+  registrationPending Boolean @default(false)
 
   addresses     Address[]
   orders        Order[]
@@ -405,4 +406,17 @@ model OrderItem {
   @@index([orderId])
   @@index([productId])
   @@map("order_items")
+}
+
+model AdminAudit {
+  id            String   @id @default(uuid())
+  actor         String?
+  action        String
+  resource      String
+  outcome       String
+  correlationId String
+  occurredAt    DateTime @default(now())
+
+  @@index([occurredAt])
+  @@map("admin_audit")
 }

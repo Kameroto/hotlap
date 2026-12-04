@@ -2,6 +2,7 @@ import type {
   FastifyPluginAsync,
 } from "fastify";
 
+import { audit, authorizeAdmin } from "../admin/security.js";
 import { prisma } from "../lib/prisma.js";
 
 type DatabaseHealthResponse = {
@@ -50,8 +51,15 @@ export const databaseRoutes: FastifyPluginAsync =
         },
       },
 
-      async () => {
-        await prisma.$queryRaw`SELECT 1`;
+      async request => {
+        await authorizeAdmin(request, "database.read", "database");
+        try {
+          await prisma.$queryRaw`SELECT 1`;
+        } catch (error) {
+          await audit(request, "database.read", "database", "FAILED");
+          throw error;
+        }
+        await audit(request, "database.read", "database", "SUCCEEDED");
 
         return {
           status: "ok",

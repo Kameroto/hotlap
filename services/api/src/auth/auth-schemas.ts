@@ -47,7 +47,6 @@ export const registerBodySchema = z.object({
     .trim()
     .regex(/^[6-9]\d{9}$/),
 
-  password: passwordSchema,
 });
 
 export const loginBodySchema = z.object({
