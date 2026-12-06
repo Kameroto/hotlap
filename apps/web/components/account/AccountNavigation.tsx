@@ -16,6 +16,7 @@ import {
   MapPin,
   Package,
   Settings,
+  ShieldCheck,
   UserRound,
 } from "lucide-react";
 
@@ -72,6 +73,10 @@ export default function AccountNavigation() {
     (state) => state.status,
   );
 
+  const links = user?.role === "ADMIN" || user?.role === "STAFF"
+    ? [...accountLinks, { href: "/account/operator-security", label: "Operator security", icon: ShieldCheck }]
+    : accountLinks;
+
   const logoutInFlightRef =
     useRef(false);
 
@@ -125,7 +130,7 @@ export default function AccountNavigation() {
         className="mt-4 flex w-full min-w-0 gap-2 overflow-x-auto overscroll-x-contain pb-1 lg:flex-col lg:overflow-visible lg:pb-0"
         aria-label="Customer account"
       >
-        {accountLinks.map((link) => {
+        {links.map((link) => {
           const Icon = link.icon;
 
           const isActive =
