@@ -2,6 +2,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "services/*"
+  - "services/api/prisma-tools"
 
 allowBuilds:
   '@prisma/engines': true
@@ -13,3 +14,11 @@ allowBuilds:
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+
+# Scope advisory resolutions to the affected parents.
+overrides:
+  "ajv@8.20.0>fast-uri": "3.1.9"
+  "minimatch@10.2.6>brace-expansion": "5.0.12"
+  # Prisma config pins Effect; generation and migration verify the patched version.
+  "@prisma/config@7.10.1>effect": "3.22.6"
+  "@hookform/resolvers@5.7.1>effect": "3.22.6"

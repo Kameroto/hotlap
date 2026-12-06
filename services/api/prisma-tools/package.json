@@ -1,0 +1,8 @@
+{
+  "name": "@hotlap/prisma-tools",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "prisma": "7.10.1"
+  }
+}
