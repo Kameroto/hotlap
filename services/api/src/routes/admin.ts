@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { audit, authorizeAdmin } from "../admin/security.js";
+import { audit, authorizeAdmin, recentMfaCutoff } from "../admin/security.js";
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
 
@@ -29,7 +29,8 @@ export const adminRoutes: FastifyPluginAsync = async app => {
         `;
         const operator = users.find(user => user.id === actor.sub);
         const active = await transaction.session.findFirst({
-          where: { id: actor.sid, userId: actor.sub, revokedAt: null, expiresAt: { gt: new Date() } },
+          where: { id: actor.sid, userId: actor.sub, revokedAt: null, expiresAt: { gt: new Date() },
+            operatorMfaAt: { gt: recentMfaCutoff() } },
           select: { id: true },
         });
         const customer = users.find(user => user.id === userId);

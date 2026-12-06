@@ -38,6 +38,7 @@ import {
   configuredResetDelivery, confirmPasswordReset, consumeAuthBudget, issuePasswordReset, resetRequestMessage,
   type PasswordResetDelivery,
 } from "../auth/password-recovery.js";
+import { getRequestMetadata, setRefreshCookie } from "../auth/session-cookie.js";
 import { authenticateRequest } from "../auth/authenticate.js";
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
@@ -73,44 +74,6 @@ function toPublicUser(user: {
       null,
     createdAt: user.createdAt.toISOString(),
   };
-}
-
-function getRequestMetadata(
-  request: FastifyRequest,
-): {
-  userAgent: string | null;
-  ipAddress: string;
-} {
-  const userAgentHeader =
-    request.headers["user-agent"];
-
-  return {
-    userAgent:
-      typeof userAgentHeader === "string"
-        ? userAgentHeader.slice(0, 500)
-        : null,
-
-    ipAddress: request.ip,
-  };
-}
-
-function setRefreshCookie(
-  reply: FastifyReply,
-  refreshToken: string,
-  expiresAt: Date,
-): void {
-  reply.setCookie(
-    env.REFRESH_COOKIE_NAME,
-    refreshToken,
-    {
-      httpOnly: true,
-      secure:
-        env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/api/v1/auth",
-      expires: expiresAt,
-    },
-  );
 }
 
 function clearRefreshCookie(

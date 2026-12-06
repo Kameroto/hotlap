@@ -82,6 +82,8 @@ model User {
   sessions      Session[]
   passwordReset PasswordReset?
   orderRequests OrderRequest[]
+  operatorCredentials OperatorCredential[]
+  operatorMfaGrant OperatorMfaGrant?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -101,6 +103,8 @@ model Session {
 
   expiresAt DateTime
   revokedAt DateTime?
+  operatorMfaAt DateTime?
+  operatorChallenge OperatorChallenge?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -419,4 +423,45 @@ model AdminAudit {
 
   @@index([occurredAt])
   @@map("admin_audit")
+}
+
+
+enum OperatorMfaPurpose {
+  VERIFY
+  ENROLL
+  REPLACE
+  RECOVER
+}
+
+model OperatorCredential {
+  id        String   @id
+  userId    String
+  publicKey Bytes
+  counter   BigInt
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("operator_credentials")
+}
+
+model OperatorChallenge {
+  sessionId    String             @id
+  id           String             @unique @default(uuid())
+  challenge    String
+  purpose      OperatorMfaPurpose
+  credentialId String?
+  expiresAt    DateTime
+  session      Session            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("operator_challenges")
+}
+
+model OperatorMfaGrant {
+  userId    String             @id
+  purpose   OperatorMfaPurpose
+  expiresAt DateTime
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("operator_mfa_grants")
 }

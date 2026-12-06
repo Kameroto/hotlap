@@ -7,6 +7,7 @@ import Fastify from "fastify";
 import { env } from "./config/env.js";
 
 import { adminRoutes } from "./routes/admin.js";
+import { operatorMfaRoutes } from "./routes/operator-mfa.js";
 import { accountRoutes } from "./routes/account.js";
 import { authRoutes, type AuthRouteOptions } from "./routes/auth.js";
 import { cartRoutes } from "./routes/cart.js";
@@ -200,6 +201,7 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
   });
 
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
+  await app.register(operatorMfaRoutes, { prefix: "/api/v1/admin/mfa" });
 
   app.get("/", async () => ({
     service:

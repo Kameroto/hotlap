@@ -1,0 +1,46 @@
+-- Run as the migration/database owner after migrations, with psql ON_ERROR_STOP.
+-- Supply distinct non-owner roles with no other memberships or prior column grants.
+BEGIN;
+
+REVOKE CREATE, TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM :"runtime_role", :"audit_export_role";
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"runtime_role", :"audit_export_role";
+REVOKE ALL ON FUNCTION public.set_bootstrap_admin(UUID, BOOLEAN, UUID)
+    FROM PUBLIC, :"runtime_role", :"audit_export_role";
+REVOKE ALL ON FUNCTION public.issue_operator_mfa_grant(UUID, public."OperatorMfaPurpose", UUID)
+    FROM PUBLIC, :"runtime_role", :"audit_export_role";
+GRANT CONNECT ON DATABASE :"DBNAME" TO :"runtime_role", :"audit_export_role";
+GRANT USAGE ON SCHEMA public TO :"runtime_role", :"audit_export_role";
+
+GRANT SELECT ON TABLE public.categories, public.products, public.product_images, public.events,
+    public.coupons, public.users, public.sessions, public.addresses, public.wishlist_items,
+    public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
+    public.password_resets, public.auth_rate_limits, public.operator_credentials,
+    public.operator_challenges, public.operator_mfa_grants TO :"runtime_role";
+
+GRANT INSERT ON TABLE public.users, public.sessions, public.addresses, public.wishlist_items,
+    public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
+    public.password_resets, public.auth_rate_limits, public.admin_audit,
+    public.operator_credentials, public.operator_challenges TO :"runtime_role";
+
+GRANT UPDATE ("stockQuantity", "updatedAt") ON TABLE public.products TO :"runtime_role";
+GRANT UPDATE ("usageCount", "updatedAt") ON TABLE public.coupons TO :"runtime_role";
+GRANT UPDATE ("firstName", "lastName", phone, "passwordHash", "emailVerifiedAt", "isActive",
+    "registrationPending", role, "updatedAt") ON TABLE public.users TO :"runtime_role";
+GRANT UPDATE ("tokenHash", "expiresAt", "revokedAt", "userAgent", "ipAddress", "updatedAt", "operatorMfaAt")
+    ON TABLE public.sessions TO :"runtime_role";
+GRANT UPDATE ("orderId") ON TABLE public.order_requests TO :"runtime_role";
+
+GRANT UPDATE ON TABLE public.addresses, public.wishlist_items, public.carts, public.cart_items,
+    public.password_resets, public.auth_rate_limits TO :"runtime_role";
+GRANT DELETE ON TABLE public.addresses, public.wishlist_items, public.carts, public.cart_items,
+    public.password_resets TO :"runtime_role";
+
+GRANT UPDATE (counter) ON TABLE public.operator_credentials TO :"runtime_role";
+GRANT DELETE ON TABLE public.operator_credentials, public.operator_challenges,
+    public.operator_mfa_grants TO :"runtime_role";
+
+GRANT SELECT ON TABLE public.admin_audit TO :"audit_export_role";
+
+COMMIT;
