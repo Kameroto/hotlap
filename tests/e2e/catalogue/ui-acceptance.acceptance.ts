@@ -1,5 +1,5 @@
 import { acceptanceOrder, acceptanceOrderId } from '../fixtures/acceptance-account';
-import { syntheticCheckoutAddress, syntheticRecovery } from '../fixtures/detail-cart-mock';
+import { createDetailCart, detailApiOrigin, detailStorefrontOrigin, syntheticCheckoutAddress, syntheticRecovery } from '../fixtures/detail-cart-mock';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
@@ -482,4 +482,75 @@ test.describe('production laboratory sampling', () => {
       expect(readings.every(reading => reading.responseStart > 0 && reading.jsBytes >= 0)).toBe(true);
     });
   }
+});
+
+test.describe('operator MFA presentation', () => {
+  test.use({ detailCartOptions: { ...syntheticCart, acceptanceAccount: true } });
+  test('operator passkey verification refreshes the browser session', async ({ page }) => {
+    const api = `${detailApiOrigin}/api/v1`;
+    const origin = detailStorefrontOrigin;
+    const session = createDetailCart({ authenticated: true }).auth().body;
+    if (!("accessToken" in session)) throw new Error('Expected an authenticated fixture');
+    const { accessToken } = session;
+    const headers = {
+      'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true',
+      'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST',
+    };
+    let verified = false;
+    let refreshes = 0;
+    const id = 'AQID';
+    const challengeId = '00000000-0000-4000-8000-000000000722';
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator.credentials, 'get', { value: async () => ({
+        id: 'AQID', rawId: Uint8Array.of(1, 2, 3).buffer, type: 'public-key',
+        getClientExtensionResults: () => ({}),
+        response: {
+          authenticatorData: Uint8Array.of(1).buffer,
+          clientDataJSON: Uint8Array.of(2).buffer,
+          signature: Uint8Array.of(3).buffer,
+        },
+      }) });
+    });
+    await page.route(`${api}/auth/refresh`, async route => {
+      expect(route.request().method()).toBe('POST');
+      refreshes++;
+      await route.fulfill({ headers, json: {
+        accessToken, user: {
+          id: '00000000-0000-4000-8000-000000000723', email: 'operator@example.invalid',
+          firstName: 'Synthetic', lastName: 'Operator', role: 'STAFF', phone: null,
+          emailVerifiedAt: '2026-01-01T00:00:00Z', createdAt: '2026-01-01T00:00:00Z',
+        },
+      } });
+    });
+    await page.route(url => url.origin === new URL(api).origin &&
+      ['/api/v1/admin/mfa', '/api/v1/admin/mfa/options', '/api/v1/admin/mfa/finish'].includes(url.pathname), async route => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers });
+        return;
+      }
+      expect(request.resourceType()).toBe('fetch');
+      expect(request.headers().authorization).toBe(`Bearer ${accessToken}`);
+      if (request.method() === 'GET' && request.url() === `${api}/admin/mfa`) {
+        await route.fulfill({ headers, json: { credentials: [{ id, createdAt: '2026-01-01T00:00:00Z' }], verified, grant: null } });
+      } else if (request.method() === 'POST' && request.url() === `${api}/admin/mfa/options`) {
+        expect(request.postDataJSON()).toEqual({ purpose: 'VERIFY' });
+        await route.fulfill({ headers, json: { challengeId, options: {
+          challenge: 'AQIDBA', rpId: '127.0.0.1', userVerification: 'required', allowCredentials: [{ id, type: 'public-key' }],
+        } } });
+      } else {
+        expect(request.method()).toBe('POST');
+        expect(request.url()).toBe(`${api}/admin/mfa/finish`);
+        expect(request.postDataJSON()).toMatchObject({ challengeId, credential: { id, type: 'public-key', response: { signature: 'Aw' } } });
+        expect(verified).toBe(false);
+        verified = true;
+        await route.fulfill({ headers, json: { verified: true } });
+      }
+    });
+    await open(page, '/account/operator-security');
+    await expect(page.getByRole('link', { name: 'Operator security' })).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Verify with a passkey' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'This session is verified for operator access.' })).toBeVisible();
+    expect(refreshes).toBe(2);
+  });
 });

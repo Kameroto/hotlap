@@ -18,12 +18,13 @@ export type CatalogueFonts = {
 };
 const fixtureDir = path.resolve(__dirname, '../fixtures/fonts');
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const reviewedNextVersion = '16.4.5';
 const assetName = /^[A-Za-z0-9_.-]+\.woff2$/;
 
 function installedStylesheetUrls() {
   const resolve = createRequire(path.resolve(__dirname, '../../../apps/web/package.json'));
   const version = (resolve('next/package.json') as { version: string }).version;
-  assert.equal(version, '16.2.12', 'Review the internal font mock contract before changing Next.js');
+  assert.equal(version, reviewedNextVersion, 'Review the internal font mock contract before changing Next.js');
   const base = 'next/dist/compiled/@next/font/dist/google/';
   const { validateGoogleFontFunctionCall: validate } = resolve(`${base}validate-google-font-function-call`) as {
     validateGoogleFontFunctionCall(name: string, options: unknown): {
@@ -51,7 +52,7 @@ function installedStylesheetUrls() {
 /** Offline, fail-closed integrity and contract checks; no ignored runtime inputs. */
 export function loadCatalogueFonts(): CatalogueFonts {
   const manifest = JSON.parse(fs.readFileSync(path.join(fixtureDir, 'manifest.json'), 'utf8')) as Manifest;
-  assert.equal(manifest.formatVersion, 1); assert.equal(manifest.nextVersion, '16.2.12');
+  assert.equal(manifest.formatVersion, 1); assert.equal(manifest.nextVersion, reviewedNextVersion);
   assert.equal(manifest.assets.length, 16); assert.equal(new Set(manifest.assets.map(a => a.name)).size, 16);
   assert.deepEqual(fs.readdirSync(path.join(fixtureDir, 'assets')).sort(), manifest.assets.map(a => a.name).sort());
   assert.deepEqual(manifest.fonts.map(f => f.url).sort(), installedStylesheetUrls().sort());

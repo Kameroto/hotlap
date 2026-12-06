@@ -22,9 +22,10 @@ async function customer() {
   } });
 }
 
-async function bearer(user: { id: string; email: string }, role: "CUSTOMER" | "ADMIN" | "STAFF" = "CUSTOMER") {
+async function bearer(user: { id: string; email: string }, role: "CUSTOMER" | "ADMIN" | "STAFF" = "CUSTOMER", verified = false) {
   const session = await prisma.session.create({ data: {
     userId: user.id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60_000),
+    operatorMfaAt: verified ? new Date() : null,
   } });
   return { authorization: `Bearer ${app.jwt.sign({ sub: user.id, sid: session.id, email: user.email, role })}` };
 }
@@ -41,7 +42,7 @@ test("operator permissions deny bypass, protect role writes and revoke privilege
     await transaction.$executeRaw`SELECT set_bootstrap_admin(${target.id}::uuid, true, ${randomUUID()}::uuid)`;
   }), /permission denied/);
   await prisma.$executeRaw`SELECT set_bootstrap_admin(${owner.id}::uuid, true, ${randomUUID()}::uuid)`;
-  const admin = await bearer(owner, "ADMIN");
+  const admin = await bearer(owner, "ADMIN", true);
   const customerToken = await bearer(target, "ADMIN"); // Even a valid stale role claim is ignored.
   const path = `/api/v1/admin/users/${target.id}/role`;
   assert.equal((await app.inject({ url: "/api/v1/database" })).statusCode, 401);
@@ -60,7 +61,7 @@ test("operator permissions deny bypass, protect role writes and revoke privilege
   const grant = await app.inject({ method: "PUT", url: path, headers: admin, payload: { role: "STAFF" } });
   assert.equal(grant.statusCode, 200);
   assert.equal((await app.inject({ url: "/api/v1/database", headers: customerToken })).statusCode, 401);
-  const staff = await bearer(target, "STAFF");
+  const staff = await bearer(target, "STAFF", true);
   assert.equal((await app.inject({ url: "/api/v1/database", headers: staff })).statusCode, 200);
   assert.equal((await app.inject({ method: "PUT", url: `/api/v1/admin/users/${other.id}/role`,
     headers: staff, payload: { role: "STAFF" } })).statusCode, 403);
