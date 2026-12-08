@@ -7,10 +7,19 @@ import { ApiError } from "../utils/api-error.js";
 
 type AuditAction = Permission | "operator.mfa.verify" | "operator.mfa.enroll" |
   "operator.mfa.replace" | "operator.mfa.recover" | "operator.mfa.status";
-type Permission = "database.read" | "operator.change";
+export type Permission = "database.read" | "operator.change" | "catalogue.read" |
+  "catalogue.product.create" | "catalogue.product.update" | "catalogue.product.status" |
+  "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust";
 const permissions: Record<Permission, readonly UserRole[]> = {
   "database.read": ["ADMIN", "STAFF"],
   "operator.change": ["ADMIN"],
+  "catalogue.read": ["ADMIN", "STAFF"],
+  "catalogue.product.create": ["ADMIN"],
+  "catalogue.product.update": ["ADMIN"],
+  "catalogue.product.status": ["ADMIN"],
+  "catalogue.category.create": ["ADMIN"],
+  "catalogue.category.update": ["ADMIN"],
+  "inventory.adjust": ["ADMIN", "STAFF"],
 };
 
 export function may(role: UserRole, action: Permission): boolean {
@@ -26,6 +35,22 @@ export function audit(request: FastifyRequest, action: AuditAction, resource: st
 
 export function recentMfaCutoff() {
   return new Date(Date.now() - 15 * 60 * 1000);
+}
+
+export async function verifyMutationAuthority(
+  transaction: Prisma.TransactionClient, request: FastifyRequest, action: Permission,
+) {
+  const { sub, sid } = request.user;
+  const [operator] = await transaction.$queryRaw<{ role: UserRole }[]>`
+    SELECT role FROM users WHERE id = ${sub} AND "isActive" FOR SHARE
+  `;
+  const [session] = await transaction.$queryRaw<{ id: string }[]>`
+    SELECT id FROM sessions WHERE id = ${sid} AND "userId" = ${sub} AND "revokedAt" IS NULL
+      AND "expiresAt" > clock_timestamp() AND "operatorMfaAt" > ${recentMfaCutoff()} FOR SHARE
+  `;
+  if (!operator || !may(operator.role, action) || !session) {
+    throw new ApiError({ statusCode: 403, code: "FORBIDDEN", message: "Operator authorization changed. Sign in and verify again." });
+  }
 }
 
 export async function authorizeAdmin(request: FastifyRequest, action: Permission, resource: string) {

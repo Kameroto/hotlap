@@ -17,14 +17,24 @@ GRANT SELECT ON TABLE public.categories, public.products, public.product_images,
     public.coupons, public.users, public.sessions, public.addresses, public.wishlist_items,
     public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
     public.password_resets, public.auth_rate_limits, public.operator_credentials,
-    public.operator_challenges, public.operator_mfa_grants TO :"runtime_role";
+    public.operator_challenges, public.operator_mfa_grants, public.inventory_adjustments TO :"runtime_role";
 
 GRANT INSERT ON TABLE public.users, public.sessions, public.addresses, public.wishlist_items,
     public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
     public.password_resets, public.auth_rate_limits, public.admin_audit,
     public.operator_credentials, public.operator_challenges TO :"runtime_role";
 
-GRANT UPDATE ("stockQuantity", "updatedAt") ON TABLE public.products TO :"runtime_role";
+GRANT INSERT (id, "categoryId", name, slug, sku, brand, "shortDescription", description, price,
+    "compareAtPrice", "lowStockThreshold", "isFeatured", specifications, "updatedAt")
+    ON TABLE public.products TO :"runtime_role";
+GRANT UPDATE ("categoryId", name, slug, sku, brand, "shortDescription", description, price,
+    "compareAtPrice", "stockQuantity", "lowStockThreshold", status, "isFeatured", specifications,
+    "updatedAt") ON TABLE public.products TO :"runtime_role";
+GRANT INSERT (id, name, slug, description, "isActive", "sortOrder", "createdAt", "updatedAt"),
+    UPDATE (name, slug, description, "isActive", "sortOrder", "updatedAt") ON TABLE public.categories TO :"runtime_role";
+GRANT INSERT (id, "productId", url, alt, "sortOrder", "isPrimary", "createdAt", "updatedAt"),
+    DELETE ON TABLE public.product_images TO :"runtime_role";
+GRANT INSERT ON TABLE public.inventory_adjustments TO :"runtime_role";
 GRANT UPDATE ("usageCount", "updatedAt") ON TABLE public.coupons TO :"runtime_role";
 GRANT UPDATE ("firstName", "lastName", phone, "passwordHash", "emailVerifiedAt", "isActive",
     "registrationPending", role, "updatedAt") ON TABLE public.users TO :"runtime_role";
@@ -41,6 +51,6 @@ GRANT UPDATE (counter) ON TABLE public.operator_credentials TO :"runtime_role";
 GRANT DELETE ON TABLE public.operator_credentials, public.operator_challenges,
     public.operator_mfa_grants TO :"runtime_role";
 
-GRANT SELECT ON TABLE public.admin_audit TO :"audit_export_role";
+GRANT SELECT ON TABLE public.admin_audit, public.inventory_adjustments TO :"audit_export_role";
 
 COMMIT;

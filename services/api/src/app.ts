@@ -200,7 +200,6 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
       env.ACCESS_TOKEN_SECRET,
   });
 
-  await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   await app.register(operatorMfaRoutes, { prefix: "/api/v1/admin/mfa" });
 
   app.get("/", async () => ({
@@ -412,5 +411,6 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     },
   );
 
+  await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   return app;
 }

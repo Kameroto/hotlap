@@ -269,6 +269,11 @@ function toOrderSummary(
           productSlug:
             item.productSlug,
 
+          currentProductSlug:
+            item.product?.status === ProductStatus.ACTIVE
+              ? item.product.slug
+              : null,
+
           sku:
             item.sku,
 

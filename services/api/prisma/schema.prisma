@@ -204,6 +204,7 @@ model Product {
   orderItems    OrderItem[]
   wishlistItems WishlistItem[]
   cartItems     CartItem[]
+  inventoryAdjustments InventoryAdjustment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -232,6 +233,22 @@ model ProductImage {
 
   @@index([productId, sortOrder])
   @@map("product_images")
+}
+
+model InventoryAdjustment {
+  id            String   @id @default(uuid())
+  productId     String
+  actor         String
+  delta         Int
+  previous      Int
+  quantity      Int
+  reason        String   @db.VarChar(240)
+  correlationId String   @unique
+  createdAt     DateTime @default(now())
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt])
+  @@map("inventory_adjustments")
 }
 
 model Event {

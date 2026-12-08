@@ -3,11 +3,13 @@ import { z } from "zod";
 import { audit, authorizeAdmin, recentMfaCutoff } from "../admin/security.js";
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
+import { adminCatalogueRoutes } from "./admin-catalogue.js";
 
 const targetSchema = z.object({ userId: z.uuid() });
 const changeSchema = z.strictObject({ role: z.enum(["CUSTOMER", "STAFF"]) });
 
 export const adminRoutes: FastifyPluginAsync = async app => {
+  await app.register(adminCatalogueRoutes);
   app.put("/users/:userId/role", async request => {
     const target = targetSchema.safeParse(request.params);
     const resource = target.success ? `user:${target.data.userId}` : "user:invalid";
