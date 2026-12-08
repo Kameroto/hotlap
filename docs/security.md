@@ -5,9 +5,8 @@
 The permission map grants database probe access to staff and administrators.
 Only administrators can grant or remove STAFF through
 `PUT /api/v1/admin/users/:userId/role`. Targets must be active, email verified
-and neither administrators nor the acting user. Other operations have no
-administrative route. Session validation reads the current role and user
-state. Role changes lock the relevant users, recheck authority and revoke
+and neither administrators nor the acting user. Session validation reads the
+current role and user state. Role changes lock the relevant users, recheck authority and revoke
 target sessions and recovery links in the same transaction as the audit
 record. Staff and administrators are excluded from customer email recovery.
 
@@ -471,3 +470,32 @@ Launch still requires physical passkey and recovery drills, deployed independent
 audit export and retention, image and OS scanning, verified mail and trusted
 proxy configuration, credential-abuse monitoring and the previously deferred
 manual accessibility and device checks.
+
+## Phase 6A catalogue and inventory
+
+`/admin` calls the existing operator API. ADMIN and STAFF can read the
+catalogue and adjust stock. Only ADMIN can create or edit products and
+categories or publish and archive products. All requests require an active
+session and MFA verified within fifteen minutes. Mutations lock and recheck
+the operator and session in the same database transaction as the write.
+Catalogue edits use the last observed revision. Manual adjustments also
+match the observed quantity so checkout deductions invalidate a stale count.
+Each adjustment records the actor, quantity before and after, reason and
+correlation ID. The stock change, adjustment and successful administrative
+audit event commit together. Reasons should describe the inventory operation
+without including personal information or secrets.
+
+Run `20261206143000_admin_catalogue_inventory` as the migration owner and
+apply the updated runtime grants before enabling the console. Check for
+negative stock before applying the migration. PostgreSQL validates the new
+constraint against existing rows and rejects the migration if any violate it.
+Schedule the validation for a maintenance window if the products table is
+large. The application runtime can read and append adjustments. The audit
+export identity has read access to the ledger and should retain it alongside
+administrative audit events. The runtime remains trusted with the granted
+catalogue writes and shares the stock column with checkout.
+
+New products start as drafts with zero stock. Archive products to withdraw
+them while keeping the product IDs and purchase snapshots used by orders.
+Move or archive active products before disabling a category. The image
+editor references published local files under `/products/` and `/images/`.
