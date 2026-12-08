@@ -551,7 +551,7 @@ function OrderProductLine({
       <div className="min-w-0">
         {item.productId ? (
           <Link
-            href={`/products/${item.productSlug}`}
+            href={`/products/${item.currentProductSlug ?? item.productSlug}`}
             className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             {productContent}

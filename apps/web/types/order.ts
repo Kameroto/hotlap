@@ -32,6 +32,7 @@ export type OrderItem = {
   productId: string | null;
   productName: string;
   productSlug: string;
+  currentProductSlug?: string | null;
   sku: string;
   quantity: number;
   unitPrice: number;

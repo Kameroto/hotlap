@@ -74,7 +74,8 @@ export default function AccountNavigation() {
   );
 
   const links = user?.role === "ADMIN" || user?.role === "STAFF"
-    ? [...accountLinks, { href: "/account/operator-security", label: "Operator security", icon: ShieldCheck }]
+    ? [...accountLinks, { href: "/admin", label: "Admin console", icon: LayoutDashboard },
+      { href: "/account/operator-security", label: "Operator security", icon: ShieldCheck }]
     : accountLinks;
 
   const logoutInFlightRef =
