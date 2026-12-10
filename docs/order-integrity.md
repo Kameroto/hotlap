@@ -107,6 +107,23 @@ cart still directs the customer to Order History. The replay guarantee
 depends on retaining the original key, and distinct keys can place distinct
 orders.
 
+## Direct checkout quantities
+
+Buy Now starts a separate checkout at one unit. Authenticated
+`POST /api/v1/orders/direct-quote` reads available product stock and returns
+server-priced totals for both shipping methods. Direct checkout accepts its
+own coupon code and leaves the shopping cart and its coupon intact. A quote
+does not reserve inventory or redeem a coupon.
+
+The order transaction checks the requested quantity, re-evaluates the coupon,
+and compares the quote token before deducting stock or claiming coupon usage.
+A stale quote rolls back with the order request. A direct online order holds
+the selected quantities and coupon usage through the existing Cashfree
+reservation and expiry flow. A retry after an interrupted response reuses the
+original quantity, quote token, and idempotency key. A committed replay returns
+the existing order even if its reservation used the remaining stock.
+Existing one-unit requests without a quote token retain their replay identity.
+
 The targeted production-mode Chromium run `catalogue-hol59N` passed
 four cases. A successful synthetic submission displayed the confirmation.
 An interrupted response retained the UUID in session storage and an
