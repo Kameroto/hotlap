@@ -5,15 +5,14 @@ import { test } from './helpers/signed-out-test';
 
 const widths = [375, 390, 430, 768, 1024, 1440] as const;
 const tolerance = 1;
-const heroAlt = 'AI-generated development artwork of a performance RC sports car';
-
 async function measureHomepage(page: Page) {
-  const layout = await page.evaluate((alt) => {
+  const layout = await page.evaluate(() => {
     const bounds = (element: Element) => {
       const { left, right, width } = element.getBoundingClientRect();
       return { left, right, width };
     };
-    const image = document.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)!;
+    const image = [...document.querySelectorAll<HTMLImageElement>('section[aria-label="Storefront hero"] img')]
+      .find(candidate => !candidate.closest('[inert]'));
     const categories = [...document.querySelectorAll('#shop-by-category a[href^="/products?category="]')];
     const guide = [...document.querySelectorAll('h2')].find(h => h.textContent?.includes('Start smarter.'))!.closest('section')!;
     const scroller = [...guide.querySelectorAll<HTMLElement>('*')].find(el =>
@@ -28,7 +27,7 @@ async function measureHomepage(page: Page) {
       guide: { bounds: bounds(scroller), scrollLeft: scroller.scrollLeft,
         clientWidth: scroller.clientWidth, scrollWidth: scroller.scrollWidth, overflowX: getComputedStyle(scroller).overflowX },
     };
-  }, heroAlt);
+  });
   return { ...layout, ...await page.evaluate(measureOverflow) };
 }
 type Measurements = Awaited<ReturnType<typeof measureHomepage>>;
@@ -125,14 +124,15 @@ for (const width of widths) {
       test.setTimeout(90_000);
       const diagnostics: { label: string; measurements: Measurements }[] = [];
       try {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto('/', { waitUntil: 'networkidle' });
         await page.evaluate(() => document.fonts.ready);
-        await expect(page.getByAltText(heroAlt)).toBeVisible();
+        const hero = page.getByRole('region', { name: 'Storefront hero' });
+        await expect(hero.getByRole('img')).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Shop by Category', exact: true })).toBeVisible();
         const catalogueLink = page.getByRole('link', { name: 'Explore the catalogue', exact: true });
         await expect(catalogueLink).toHaveAttribute('href', '/products');
         const baseline = await checkpoint('initial');
-        const hero = page.getByAltText(heroAlt).locator('xpath=ancestor::section');
         const guideSection = page.locator('section').filter({ has: page.getByRole('heading', { name: /Start smarter\./ }) });
         const guide = guideSection.locator('div.overflow-x-auto');
 
