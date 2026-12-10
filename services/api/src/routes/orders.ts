@@ -1,4 +1,5 @@
 import { audit } from "../admin/security.js";
+import type { PaymentOptions } from "./payments.js";
 import { prisma } from "../lib/prisma.js";
 import { customerRequest, orderResource, parseOrderOperation } from "../orders/order-operation-schemas.js";
 import { knownOperationError, requestOrderSupport } from "../orders/order-operations.js";
@@ -28,8 +29,8 @@ import {
   ApiError,
 } from "../utils/api-error.js";
 
-export const orderRoutes: FastifyPluginAsync =
-  async (app) => {
+export const orderRoutes: FastifyPluginAsync<PaymentOptions> =
+  async (app, { gateway, onlineEnabled }) => {
     app.addHook(
       "preHandler",
       authenticateRequest,
@@ -127,6 +128,8 @@ export const orderRoutes: FastifyPluginAsync =
         const order =
           await createOrder({
             idempotencyKey: key.data,
+            gateway: onlineEnabled ? gateway : undefined,
+            correlationId: request.id,
             userId:
               request.user.sub,
 

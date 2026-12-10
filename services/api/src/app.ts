@@ -15,6 +15,9 @@ import { categoryRoutes } from "./routes/categories.js";
 import { databaseRoutes } from "./routes/database.js";
 import { eventRoutes } from "./routes/events.js";
 import { healthRoutes } from "./routes/health.js";
+import { configuredCashfree } from "./payments/cashfree.js";
+import { startPaymentReconciliation } from "./payments/reconciliation.js";
+import { paymentRoutes, type PaymentOptions } from "./routes/payments.js";
 import { orderRoutes } from "./routes/orders.js";
 import { productRoutes } from "./routes/products.js";
 import { wishlistRoutes } from "./routes/wishlist.js";
@@ -105,7 +108,9 @@ function normalizeError(
   };
 }
 
-export async function buildApp(authOptions: AuthRouteOptions = {}) {
+export async function buildApp(authOptions: AuthRouteOptions = {}, payments: PaymentOptions = {
+  gateway: configuredCashfree(), onlineEnabled: env.ONLINE_PAYMENTS_ENABLED,
+}) {
   const logger =
     env.NODE_ENV === "development"
       ? {
@@ -148,7 +153,7 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     reply.header("referrer-policy", "no-referrer");
     reply.header("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
     if (request.headers.authorization ||
-        /^\/api\/v1\/(auth|account|orders|cart|wishlist|database|admin)(?:[/?]|$)/.test(request.url)) {
+        /^\/api\/v1\/(auth|account|orders|cart|wishlist|database|admin|webhooks)(?:[/?]|$)/.test(request.url)) {
       reply.header("cache-control", "no-store");
     }
     if (env.NODE_ENV === "production") {
@@ -403,7 +408,9 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     },
   );
 
-  await app.register(orderRoutes, { prefix: "/api/v1" });
+  await app.register(orderRoutes, { ...payments, prefix: "/api/v1" });
+  await app.register(paymentRoutes, payments);
+  if (payments.gateway) startPaymentReconciliation(app, payments.gateway);
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   return app;
 }

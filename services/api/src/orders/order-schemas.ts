@@ -96,7 +96,7 @@ export const createOrderBodySchema =
       "EXPRESS",
     ]),
 
-    paymentMethod: z.literal("CASH_ON_DELIVERY"),
+    paymentMethod: z.enum(["CASH_ON_DELIVERY", "ONLINE"]),
 
     notes: z
       .string()

@@ -5,6 +5,7 @@ import {
 } from "../generated/prisma/client.js";
 
 import { prisma } from "../lib/prisma.js";
+import { amountMinor } from "../payments/money.js";
 import { toProductResponse } from "../products/product-response.js";
 import { ApiError } from "../utils/api-error.js";
 
@@ -172,36 +173,15 @@ export async function evaluateCoupon(
     };
   }
 
-  let discountAmount = 0;
-
-  if (
-    coupon.discountType ===
-    DiscountType.PERCENTAGE
-  ) {
-    discountAmount =
-      subtotal *
-      (coupon.discountValue.toNumber() /
-        100);
-  } else {
-    discountAmount =
-      coupon.discountValue.toNumber();
-  }
-
-  if (
-    coupon.maximumDiscount !== null
-  ) {
-    discountAmount = Math.min(
-      discountAmount,
-      coupon.maximumDiscount.toNumber(),
-    );
-  }
-
-  discountAmount = roundCurrency(
-    Math.min(
-      discountAmount,
-      subtotal,
-    ),
-  );
+  const subtotalMinor = amountMinor(subtotal);
+  const discountValue = amountMinor(coupon.discountValue.toFixed(2));
+  // The percentage has two decimal places, so it is stored in basis points.
+  const discountMinor = coupon.discountType === DiscountType.PERCENTAGE
+    ? Number((BigInt(subtotalMinor) * BigInt(discountValue) + 5000n) / 10000n)
+    : discountValue;
+  const maximumMinor = coupon.maximumDiscount === null
+    ? subtotalMinor : amountMinor(coupon.maximumDiscount.toFixed(2));
+  const discountAmount = Math.min(subtotalMinor, maximumMinor, discountMinor) / 100;
 
   return {
     code: coupon.code,

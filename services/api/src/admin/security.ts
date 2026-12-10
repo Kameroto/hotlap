@@ -10,7 +10,7 @@ type AuditAction = Permission | "operator.mfa.verify" | "operator.mfa.enroll" |
 export type Permission = "database.read" | "operator.change" | "catalogue.read" |
   "catalogue.product.create" | "catalogue.product.update" | "catalogue.product.status" |
   "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust" |
-  "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
+  "payment.refund" | "payment.reconcile" | "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
 const permissions: Record<Permission, readonly UserRole[]> = {
   "database.read": ["ADMIN", "STAFF"],
   "operator.change": ["ADMIN"],
@@ -21,6 +21,8 @@ const permissions: Record<Permission, readonly UserRole[]> = {
   "catalogue.category.create": ["ADMIN"],
   "catalogue.category.update": ["ADMIN"],
   "inventory.adjust": ["ADMIN", "STAFF"],
+  "payment.refund": ["ADMIN"],
+  "payment.reconcile": ["ADMIN"],
   "order.read": ["ADMIN", "STAFF"],
   "order.fulfill": ["ADMIN", "STAFF"],
   "order.cancel": ["ADMIN"],

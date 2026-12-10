@@ -9,6 +9,8 @@ const returnWindow = 14 * 24 * 60 * 60 * 1000;
 
 export const operationsRelations = {
   shipment: true,
+  paymentIntent: true,
+  refunds: { orderBy: { createdAt: "asc" } },
   supportRequests: { orderBy: { kind: "asc" }, include: { lines: { orderBy: { orderItemId: "asc" } } } },
 } as const satisfies Prisma.OrderInclude;
 
@@ -22,7 +24,7 @@ type Actor = { id: string; correlationId: string };
 
 const actionPermissions = {
   CONFIRM: "order.fulfill", START_PROCESSING: "order.fulfill", PACK: "order.fulfill", DISPATCH: "order.fulfill",
-  UPDATE_TRACKING: "order.fulfill", OUT_FOR_DELIVERY: "order.fulfill", DELIVER: "order.fulfill", CANCEL: "order.cancel",
+  UPDATE_TRACKING: "order.fulfill", OUT_FOR_DELIVERY: "order.fulfill", DELIVER: "order.fulfill", DELIVER_PREPAID: "order.fulfill", CANCEL: "order.cancel",
   APPROVE: "order.review", REJECT: "order.review", INSPECT: "order.inspect", RESOLVE: "order.resolve",
 } satisfies Record<Action, Permission>;
 
@@ -44,13 +46,19 @@ export function knownOperationError(error: unknown) {
 }
 
 function canCancel(order: OperationalOrder) {
-  return order.paymentMethod === "CASH_ON_DELIVERY" && order.paymentStatus === "PENDING" &&
-    !order.shipment && !order.shippedAt && ["PENDING", "CONFIRMED", "PROCESSING", "PACKED"].includes(order.status);
+  const eligible = (order.paymentMethod === "CASH_ON_DELIVERY" && order.paymentStatus === "PENDING") ||
+    (order.paymentMethod === "ONLINE" && order.paymentIntent?.status === "CAPTURED" &&
+      !order.paymentIntent.reviewReason && order.paymentStatus === "REFUNDED");
+  return eligible && !order.shipment && !order.shippedAt &&
+    ["PENDING", "CONFIRMED", "PROCESSING", "PACKED"].includes(order.status);
 }
 
 function canRequestReturn(order: OperationalOrder, now: Date) {
   const delivered = order.deliveredAt?.getTime();
-  return order.paymentMethod === "CASH_ON_DELIVERY" && ["PENDING", "PAID"].includes(order.paymentStatus) &&
+  const eligible = order.paymentMethod === "CASH_ON_DELIVERY"
+    ? ["PENDING", "PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.paymentStatus)
+    : order.paymentMethod === "ONLINE" && ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.paymentStatus);
+  return eligible &&
     order.status === "DELIVERED" && delivered !== undefined && delivered <= now.getTime() &&
     now.getTime() - delivered <= returnWindow && order.items.some(line => line.quantity > 0);
 }
@@ -58,26 +66,32 @@ function canRequestReturn(order: OperationalOrder, now: Date) {
 function availableRequests(order: OperationalOrder, now: Date): OrderSupportKind[] {
   const kinds: OrderSupportKind[] = [];
   const submitted = order.supportRequests.map(request => request.kind);
-  if (canCancel(order) && !submitted.includes("CANCELLATION")) kinds.push("CANCELLATION");
+  if (order.paymentMethod === "CASH_ON_DELIVERY" && canCancel(order) && !submitted.includes("CANCELLATION")) kinds.push("CANCELLATION");
   if (canRequestReturn(order, now) && !submitted.includes("RETURN")) kinds.push("RETURN");
   return kinds;
 }
 
 function orderActions(order: OperationalOrder): Action[] {
-  if (order.paymentMethod !== "CASH_ON_DELIVERY") return [];
+  const cod = order.paymentMethod === "CASH_ON_DELIVERY";
+  const online = order.paymentMethod === "ONLINE" && order.paymentIntent?.status === "CAPTURED" &&
+    !order.paymentIntent.reviewReason;
+  if (!cod && !online) return [];
+  const canPrepare = cod ? ["PAID", "PENDING"].includes(order.paymentStatus) :
+    ["PAID", "PARTIALLY_REFUNDED"].includes(order.paymentStatus) &&
+      !order.refunds.some(refund => refund.status === "REQUESTED" || refund.status === "PENDING");
   if (order.supportRequests.some(request => request.kind === "CANCELLATION" && request.status === "REQUESTED")) return [];
   const actions: Action[] = [];
-  if (["PAID", "PENDING"].includes(order.paymentStatus) && !order.shipment && !order.shippedAt) {
+  if (canPrepare && !order.shipment && !order.shippedAt) {
     if (order.status === "PENDING") actions.push("CONFIRM");
     if (order.status === "CONFIRMED") actions.push("START_PROCESSING");
     if (order.status === "PROCESSING") actions.push("PACK");
     if (order.status === "PACKED") actions.push("DISPATCH");
-    if (canCancel(order)) actions.push("CANCEL");
   }
-  if (["SHIPPED", "OUT_FOR_DELIVERY"].includes(order.status) && ["PAID", "PENDING"].includes(order.paymentStatus)) {
+  if (canCancel(order)) actions.push("CANCEL");
+  if (["SHIPPED", "OUT_FOR_DELIVERY"].includes(order.status) && (!cod || canPrepare)) {
     actions.push("UPDATE_TRACKING");
     if (order.shipment && order.status === "SHIPPED") actions.push("OUT_FOR_DELIVERY");
-    if (order.shipment) actions.push("DELIVER");
+    if (order.shipment) actions.push(cod ? "DELIVER" : "DELIVER_PREPAID");
   }
   return actions;
 }
@@ -103,7 +117,7 @@ export function customerOperations(order: OperationalOrder) {
       lines: request.lines.map(({ orderItemId, quantity, acceptedQuantity, restockQuantity }) => ({
         orderItemId, quantity, acceptedQuantity, restockQuantity,
       })),
-      refundPending: order.paymentStatus === "PAID" && request.status === "RESOLVED" &&
+      refundPending: ["PAID", "PARTIALLY_REFUNDED"].includes(order.paymentStatus) && request.status === "RESOLVED" &&
         request.lines.some(line => (line.acceptedQuantity ?? 0) > 0),
     })),
   };
@@ -248,6 +262,7 @@ export async function performOrderAction(tx: Tx, id: string, input: OperatorActi
       return updateOrder(tx, order, now, input.action === "DISPATCH" ? { status: "SHIPPED", shippedAt: now } : {});
     }
     case "OUT_FOR_DELIVERY": return updateOrder(tx, order, now, { status: "OUT_FOR_DELIVERY" });
+    case "DELIVER_PREPAID": return updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now });
     case "DELIVER":
       if (!order.total.equals(input.collectedAmount)) throw operationConflict("The collected amount must match the order total.");
       return updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now,

@@ -64,4 +64,14 @@ GRANT DELETE ON TABLE public.operator_credentials, public.operator_challenges,
 
 GRANT SELECT ON TABLE public.admin_audit, public.inventory_adjustments, public.order_stock_restorations TO :"audit_export_role";
 
+GRANT SELECT, INSERT ON TABLE public.payment_intents, public.payment_attempts, public.payment_events,
+    public.payment_refunds TO :"runtime_role";
+GRANT UPDATE ("providerOrderId", status, "captureId", "reviewReason", "nextCheckAt")
+    ON TABLE public.payment_intents TO :"runtime_role";
+GRANT UPDATE ("processedAt", "nextCheckAt") ON TABLE public.payment_events TO :"runtime_role";
+GRANT UPDATE (status, "providerRefundId", "nextCheckAt") ON TABLE public.payment_refunds TO :"runtime_role";
+GRANT SELECT ON TABLE public.payment_intents, public.payment_attempts, public.payment_events TO :"audit_export_role";
+GRANT SELECT (id, "orderId", method, "amountMinor", status, "providerRefundId", "createdAt")
+    ON TABLE public.payment_refunds TO :"audit_export_role";
+
 COMMIT;

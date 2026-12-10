@@ -95,12 +95,28 @@ export const environmentSchema = z.object({
   }, "Use an HTTPS relay URL with no credentials, query or fragment.").optional(),
   PASSWORD_RESET_RELAY_TOKEN: z.string().min(32).optional(),
 
+  ONLINE_PAYMENTS_ENABLED: z.enum(["true", "false"]).default("false").transform(value => value === "true"),
+  CASHFREE_MODE: z.enum(["sandbox", "production"]).optional(),
+  CASHFREE_CLIENT_ID: z.string().regex(/^[!-~]+$/).optional(),
+  CASHFREE_CLIENT_SECRET: z.string().regex(/^[!-~]+$/).min(16).optional(),
+  PAYMENT_WEBHOOK_ORIGIN: z.url().refine(value => URL.canParse(value) &&
+    value.startsWith("https://") && new URL(value).origin === value, "Configure an exact HTTPS API origin.").optional(),
+
   REFRESH_COOKIE_NAME: z
     .string()
     .trim()
     .regex(/^[A-Za-z0-9_-]+$/)
     .default("hotlap_refresh_token"),
 }).refine(
+  value => {
+    const settings = [value.CASHFREE_MODE, value.CASHFREE_CLIENT_ID,
+      value.CASHFREE_CLIENT_SECRET, value.PAYMENT_WEBHOOK_ORIGIN];
+    return settings.every(Boolean)
+      ? value.WEB_ORIGIN.startsWith("https://")
+      : !value.ONLINE_PAYMENTS_ENABLED && settings.every(setting => setting === undefined);
+  },
+  { path: ["ONLINE_PAYMENTS_ENABLED"], message: "Configure all Cashfree settings and an HTTPS storefront together." },
+).refine(
   value => Boolean(value.PASSWORD_RESET_RELAY_URL) === Boolean(value.PASSWORD_RESET_RELAY_TOKEN),
   { path: ["PASSWORD_RESET_RELAY_URL"], message: "Configure both password reset relay settings or neither." },
 ).refine(

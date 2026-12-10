@@ -61,6 +61,7 @@ enum PaymentStatus {
 
 enum PaymentMethod {
   CASH_ON_DELIVERY
+  ONLINE
   UPI
   CARD
   NET_BANKING
@@ -403,6 +404,8 @@ model Order {
   request OrderRequest?
   shipment Shipment?
   supportRequests OrderSupportRequest[]
+  paymentIntent PaymentIntent?
+  refunds PaymentRefund[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -566,4 +569,95 @@ model OperatorMfaGrant {
   user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("operator_mfa_grants")
+}
+
+enum PaymentIntentStatus {
+  RESERVED
+  EXPIRED
+  CAPTURED
+  LATE_CAPTURE
+}
+
+enum PaymentRefundStatus {
+  REQUESTED
+  PENDING
+  SUCCEEDED
+  REJECTED
+}
+
+model PaymentIntent {
+  orderId         String @id
+  provider        String
+  mode            String
+  createKey       String @unique @db.Uuid
+  providerOrderId String?
+  amountMinor     BigInt
+  currency        String @default("INR") @db.Char(3)
+  status          PaymentIntentStatus @default(RESERVED)
+  expiresAt       DateTime
+  captureId       String?
+  reviewReason    String?
+  nextCheckAt     DateTime @default(now())
+  order           Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  attempts        PaymentAttempt[]
+  events          PaymentEvent[]
+
+  @@unique([provider, mode, providerOrderId])
+  @@index([provider, mode, nextCheckAt])
+  @@index([status, expiresAt])
+  @@map("payment_intents")
+}
+
+model PaymentAttempt {
+  provider        String
+  mode            String
+  paymentId       String
+  status          String
+  orderId         String
+  amountMinor     BigInt
+  currency        String @db.Char(3)
+  captured        Boolean
+  completedAt     DateTime?
+  observedAt      DateTime @default(now())
+  intent          PaymentIntent @relation(fields: [orderId], references: [orderId], onDelete: Restrict)
+
+  @@id([provider, mode, paymentId, status])
+  @@index([orderId])
+  @@map("payment_attempts")
+}
+
+model PaymentEvent {
+  id           String @id @db.Char(64)
+  orderId      String
+  paymentId    String?
+  refundId     String?
+  kind         String
+  receivedAt   DateTime @default(now())
+  nextCheckAt  DateTime @default(now())
+  processedAt  DateTime?
+  intent       PaymentIntent @relation(fields: [orderId], references: [orderId], onDelete: Restrict)
+
+  @@index([processedAt, nextCheckAt])
+  @@map("payment_events")
+}
+
+model PaymentRefund {
+  id               String @id @default(uuid())
+  orderId          String
+  requestKey       String @db.Uuid
+  method           String
+  amountMinor      BigInt
+  status           PaymentRefundStatus @default(REQUESTED)
+  providerRefundId String?
+  externalRef      String?
+  reason           String @db.VarChar(250)
+  createdAt        DateTime @default(now())
+  nextCheckAt      DateTime @default(now())
+  order            Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, requestKey])
+  @@unique([orderId, externalRef])
+  @@unique([orderId, providerRefundId])
+  @@index([status, nextCheckAt])
+  @@map("payment_refunds")
 }

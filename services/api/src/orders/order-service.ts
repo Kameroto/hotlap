@@ -16,6 +16,9 @@ import {
 } from "../cart/cart-service.js";
 
 import { prisma } from "../lib/prisma.js";
+import { amountMinor, rupees } from "../payments/money.js";
+import { paymentSummary } from "../payments/payment-summary.js";
+import type { PaymentGateway } from "../payments/gateway.js";
 import { ApiError } from "../utils/api-error.js";
 import { customerOperations, operatorOperations, operationsRelations, orderNotFound } from "./order-operations.js";
 import { hashOrderRequest, resolveOrderReplay } from "./order-request.js";
@@ -58,17 +61,6 @@ type OrderWithDetails =
     };
   }>;
 
-function roundCurrency(
-  value: number,
-): number {
-  return (
-    Math.round(
-      (value + Number.EPSILON) *
-        100,
-    ) / 100
-  );
-}
-
 function createOrderNumber(): string {
   return `HL-${randomUUID()
     .replaceAll("-", "")
@@ -85,7 +77,7 @@ function hasPrismaErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-function getShippingCost(
+function getShippingCostMinor(
   shippingMethod: ShippingMethod,
   subtotal: number,
 ): number {
@@ -93,13 +85,13 @@ function getShippingCost(
     shippingMethod ===
     ShippingMethod.EXPRESS
   ) {
-    return EXPRESS_SHIPPING_COST;
+    return EXPRESS_SHIPPING_COST * 100;
   }
 
   return subtotal >=
-    FREE_STANDARD_SHIPPING_THRESHOLD
+    FREE_STANDARD_SHIPPING_THRESHOLD * 100
     ? 0
-    : STANDARD_SHIPPING_COST;
+    : STANDARD_SHIPPING_COST * 100;
 }
 
 function normalizeDeliveryAddress(
@@ -502,11 +494,19 @@ export async function createOrder({
   userId,
   information,
   idempotencyKey,
+  gateway,
+  correlationId,
 }: {
   userId: string;
   information: CreateOrderBody;
   idempotencyKey: string;
+  gateway?: PaymentGateway | undefined;
+  correlationId?: string;
 }) {
+  const online = information.paymentMethod === "ONLINE";
+  if (online && !gateway) throw new ApiError({
+    statusCode: 409, code: "ONLINE_PAYMENT_UNAVAILABLE", message: "Online checkout is unavailable.",
+  });
   const user =
     await prisma.user.findUnique({
       where: {
@@ -549,6 +549,20 @@ export async function createOrder({
           ? await createDirectOrder(transaction, user, information, information.directPurchase, resolvedAddress)
           : await createCartOrder(transaction, user, information, resolvedAddress);
 
+        if (online && gateway) {
+          const minor = amountMinor(order.total.toFixed(2));
+          if (minor < 100) throw new ApiError({
+            statusCode: 409, code: "ONLINE_PAYMENT_MINIMUM", message: "Online checkout requires a total of at least ₹1.",
+          });
+          await transaction.paymentIntent.create({ data: {
+            orderId: order.id, provider: gateway.provider, mode: gateway.mode, createKey: randomUUID(),
+            amountMinor: minor, expiresAt: new Date(Date.now() + 30 * 60_000),
+          } });
+          await transaction.adminAudit.createMany({ data: {
+            actor: userId, action: "payment.reserve", resource: `order:${order.id}`,
+            outcome: "SUCCEEDED", correlationId: correlationId ?? randomUUID(),
+          } });
+        }
         await transaction.orderRequest.update({
           where: requestWhere,
           data: { orderId: order.id },
@@ -622,26 +636,12 @@ async function createDirectOrder(
     });
   }
 
-  const subtotal =
-    roundCurrency(
-      product.price.toNumber() *
-        directPurchase.quantity,
-    );
-
-  const shippingCost =
-    getShippingCost(
-      information.shippingMethod,
-      subtotal,
-    );
-
+  const subtotalMinor = amountMinor(product.price.toFixed(2)) * directPurchase.quantity;
+  const shippingMinor = getShippingCostMinor(information.shippingMethod, subtotalMinor);
+  const subtotal = rupees(subtotalMinor);
+  const shippingCost = rupees(shippingMinor);
+  const total = rupees(subtotalMinor + shippingMinor);
   const taxAmount = 0;
-
-  const total =
-    roundCurrency(
-      subtotal +
-        shippingCost +
-        taxAmount,
-    );
 
   const inventoryUpdate =
     await transaction.product.updateMany({
@@ -689,7 +689,7 @@ async function createDirectOrder(
       couponId: null,
 
       status:
-        OrderStatus.CONFIRMED,
+        information.paymentMethod === "ONLINE" ? OrderStatus.PENDING : OrderStatus.CONFIRMED,
 
       paymentStatus:
         PaymentStatus.PENDING,
@@ -724,8 +724,7 @@ async function createDirectOrder(
         information.notes ??
         null,
 
-      confirmedAt:
-        new Date(),
+      confirmedAt: information.paymentMethod === "ONLINE" ? null : new Date(),
 
       items: {
         create: {
@@ -824,42 +823,17 @@ async function createCartOrder(
     }
   }
 
-  const orderItems =
-    cartWithItems.items.map(
-      (cartItem) => {
-        const unitPrice =
-          cartItem.product.price.toNumber();
-
-        return {
-          productId:
-            cartItem.productId,
-          productName:
-            cartItem.product.name,
-          productSlug:
-            cartItem.product.slug,
-          sku:
-            cartItem.product.sku,
-          quantity:
-            cartItem.quantity,
-          unitPrice,
-          lineTotal:
-            roundCurrency(
-              unitPrice *
-                cartItem.quantity,
-            ),
-        };
-      },
-    );
-
-  const subtotal =
-    roundCurrency(
-      orderItems.reduce(
-        (sum, item) =>
-          sum +
-          item.lineTotal,
-        0,
-      ),
-    );
+  let subtotalMinor = 0;
+  const orderItems = cartWithItems.items.map(cartItem => {
+    const lineMinor = amountMinor(cartItem.product.price.toFixed(2)) * cartItem.quantity;
+    subtotalMinor += lineMinor;
+    return {
+      productId: cartItem.productId, productName: cartItem.product.name,
+      productSlug: cartItem.product.slug, sku: cartItem.product.sku, quantity: cartItem.quantity,
+      unitPrice: cartItem.product.price, lineTotal: rupees(lineMinor),
+    };
+  });
+  const subtotal = rupees(subtotalMinor);
 
   const couponEvaluatedAt =
     new Date();
@@ -867,7 +841,7 @@ async function createCartOrder(
   const couponEvaluation =
     await evaluateCoupon(
       cartWithItems.appliedCouponCode,
-      subtotal,
+      subtotalMinor / 100,
       transaction,
       couponEvaluatedAt,
     );
@@ -909,38 +883,16 @@ async function createCartOrder(
     });
   }
 
-  const discountAmount =
-    couponEvaluation?.isValid
-      ? couponEvaluation.discountAmount
-      : 0;
-
-  const totalBeforeShipping =
-    roundCurrency(
-      Math.max(
-        subtotal -
-          discountAmount,
-        0,
-      ),
-    );
-
-  const shippingCost =
-    getShippingCost(
-      information.shippingMethod,
-      subtotal,
-    );
-
+  const discountMinor = couponEvaluation?.isValid ? amountMinor(couponEvaluation.discountAmount) : 0;
+  const shippingMinor = getShippingCostMinor(information.shippingMethod, subtotalMinor);
+  const discountAmount = rupees(discountMinor);
+  const shippingCost = rupees(shippingMinor);
   const taxAmount = 0;
-
-  const total =
-    roundCurrency(
-      totalBeforeShipping +
-        shippingCost +
-        taxAmount,
-    );
+  const total = rupees(subtotalMinor - discountMinor + shippingMinor);
 
   for (
     const cartItem of
-    cartWithItems.items
+    cartWithItems.items.toSorted((a, b) => a.productId.localeCompare(b.productId))
   ) {
     const inventoryUpdate =
       await transaction.product.updateMany({
@@ -1065,7 +1017,7 @@ async function createCartOrder(
           coupon?.id ?? null,
 
         status:
-          OrderStatus.CONFIRMED,
+          information.paymentMethod === "ONLINE" ? OrderStatus.PENDING : OrderStatus.CONFIRMED,
 
         paymentStatus: PaymentStatus.PENDING,
 
@@ -1105,8 +1057,7 @@ async function createCartOrder(
           information.notes ??
           null,
 
-        confirmedAt:
-          new Date(),
+        confirmedAt: information.paymentMethod === "ONLINE" ? null : new Date(),
 
         items: {
           create: orderItems,
@@ -1187,12 +1138,12 @@ export async function getOrderDetails({ userId, orderId }: { userId: string; ord
     include: operationalDetails,
   }), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   if (!order) throw orderNotFound();
-  return { order: { ...toOrderDetails(order), ...customerOperations(order) } };
+  return { order: { ...toOrderDetails(order), ...customerOperations(order), ...paymentSummary(order) } };
 }
 
 export async function getOperatorOrderDetails(orderId: string, role: UserRole) {
   const order = await prisma.$transaction(tx => tx.order.findUnique({ where: { id: orderId }, include: operationalDetails }),
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   if (!order) throw orderNotFound();
-  return { order: { ...toOrderDetails(order), ...operatorOperations(order, role) } };
+  return { order: { ...toOrderDetails(order), ...operatorOperations(order, role), ...paymentSummary(order, role) } };
 }

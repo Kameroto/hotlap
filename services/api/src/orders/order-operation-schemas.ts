@@ -17,7 +17,8 @@ const inspectionLines = z.array(inspectionLine).min(1).max(500).refine(uniqueLin
 export const orderResource = z.strictObject({ orderId: id });
 export const orderListQuery = z.strictObject({
   search: z.string().trim().max(120).optional(), status: z.enum(OrderStatus).optional(),
-  paymentStatus: z.enum(PaymentStatus).optional(), requestKind: z.enum(OrderSupportKind).optional(),
+  paymentStatus: z.enum(PaymentStatus).optional(),
+  paymentAttention: z.literal("true").optional(), requestKind: z.enum(OrderSupportKind).optional(),
   requestStatus: z.enum(OrderSupportStatus).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(40).default(20),
@@ -37,6 +38,7 @@ export const operatorAction = z.discriminatedUnion("action", [
   z.strictObject({ ...action("DISPATCH"), ...tracking }),
   z.strictObject({ ...action("UPDATE_TRACKING"), ...tracking }),
   z.strictObject(action("OUT_FOR_DELIVERY")),
+  z.strictObject(action("DELIVER_PREPAID")),
   z.strictObject({ ...action("DELIVER"), collectionReference: text(120),
     collectedAmount: z.string().trim().regex(/^\d{1,10}(?:\.\d{1,2})?$/, "Enter the exact amount collected.") }),
   z.strictObject({ ...action("CANCEL"), note }),
