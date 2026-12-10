@@ -171,4 +171,3 @@ export async function reconcileRefund(gateway: PaymentGateway, id: string) {
     await applyRefunds(refund.orderId, [remote]);
   }
 }
-
