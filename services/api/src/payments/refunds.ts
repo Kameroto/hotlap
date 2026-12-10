@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { Order, PaymentIntent, PaymentRefund } from "../generated/prisma/client.js";
+import type { Order, PaymentIntent, PaymentRefund, PrismaClient } from "../generated/prisma/client.js";
+import { enqueueOrderEmail } from "../jobs/outbox.js";
 import { prisma } from "../lib/prisma.js";
 import type { GatewayRefund, PaymentGateway } from "./gateway.js";
 import { amountMinor } from "./money.js";
 import { flagPayment, lockPaymentOrder, matchesGateway, paymentAudit, paymentConflict, type PaymentTx } from "./payment-service.js";
+
+const reconciliationFields = {
+  id: true, orderId: true, method: true, amountMinor: true, status: true, providerRefundId: true,
+} as const;
+type ReconciliationRefund = Pick<PaymentRefund, keyof typeof reconciliationFields>;
 
 const refundTotal = async (tx: PaymentTx, orderId: string, successfulOnly: boolean) => {
   const result = await tx.paymentRefund.aggregate({
@@ -13,12 +19,12 @@ const refundTotal = async (tx: PaymentTx, orderId: string, successfulOnly: boole
   return result._sum.amountMinor ?? 0n;
 };
 
-async function updateRefundedStatus(tx: PaymentTx, order: Order, totalMinor: bigint) {
+async function updateRefundedStatus(tx: PaymentTx, order: Pick<Order, "id" | "paymentStatus">, totalMinor: bigint) {
   const refunded = await refundTotal(tx, order.id, true);
   if (refunded === 0n) return;
   const status = refunded >= totalMinor ? "REFUNDED" : "PARTIALLY_REFUNDED";
   if (order.paymentStatus !== status) {
-    await tx.order.update({ where: { id: order.id }, data: { paymentStatus: status } });
+    await tx.order.update({ where: { id: order.id }, data: { paymentStatus: status }, select: { id: true } });
   }
 }
 
@@ -64,10 +70,11 @@ export async function requestRefund(
     reason: input.reason, externalRef,
   } });
   if (cod) await updateRefundedStatus(tx, order, total);
+  await enqueueOrderEmail(tx, orderId, cod ? "REFUND_SUCCEEDED" : "REFUND_REQUESTED", refund.id);
   return refund;
 }
 
-async function applyRefund(tx: PaymentTx, intent: PaymentIntent, local: PaymentRefund, remote: GatewayRefund) {
+async function applyRefund(tx: PaymentTx, intent: PaymentIntent, local: ReconciliationRefund, remote: GatewayRefund) {
   if (local.status === "SUCCEEDED" || local.status === "REJECTED") {
     if (remote.status === "PENDING") return;
     if (local.status !== remote.status) await flagPayment(tx, intent, "REFUND_STATUS_MISMATCH");
@@ -76,14 +83,16 @@ async function applyRefund(tx: PaymentTx, intent: PaymentIntent, local: PaymentR
   if (local.status === remote.status && local.providerRefundId === remote.reference) return;
   await tx.paymentRefund.update({ where: { id: local.id }, data: {
     status: remote.status, providerRefundId: remote.reference,
-  } });
+  }, select: { id: true } });
   await paymentAudit(tx, intent.orderId, `payment.refund.${remote.status.toLowerCase()}`);
+  await enqueueOrderEmail(tx, intent.orderId, `REFUND_${remote.status}`, local.id);
 }
 
-async function applyRefunds(orderId: string, refunds: GatewayRefund[]) {
-  await prisma.$transaction(async tx => {
+async function applyRefunds(db: PrismaClient, orderId: string, refunds: GatewayRefund[]) {
+  await db.$transaction(async tx => {
     await lockPaymentOrder(tx, orderId);
-    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { paymentIntent: true } });
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId },
+      select: { id: true, paymentStatus: true, paymentIntent: true } });
     const intent = order.paymentIntent;
     if (!intent?.captureId) return;
     for (const remote of refunds) {
@@ -93,8 +102,9 @@ async function applyRefunds(orderId: string, refunds: GatewayRefund[]) {
       }
       const referenced = await tx.paymentRefund.findUnique({ where: {
         orderId_providerRefundId: { orderId, providerRefundId: remote.reference },
-      } });
-      const requested = remote.id ? await tx.paymentRefund.findUnique({ where: { id: remote.id } }) : null;
+      }, select: reconciliationFields });
+      const requested = remote.id
+        ? await tx.paymentRefund.findUnique({ where: { id: remote.id }, select: reconciliationFields }) : null;
       const local = referenced ?? requested;
       if (local) {
         if (local.orderId !== orderId || local.method !== "GATEWAY" ||
@@ -116,42 +126,45 @@ async function applyRefunds(orderId: string, refunds: GatewayRefund[]) {
         await flagPayment(tx, intent, "EXTERNAL_REFUND_MISMATCH");
         continue;
       }
-      await tx.paymentRefund.create({ data: {
-        orderId, requestKey: randomUUID(), method: "GATEWAY", reason: "Verified provider refund",
-        amountMinor: amount, providerRefundId: remote.reference, status: remote.status,
-      } });
+      const id = randomUUID().replaceAll("-", "");
+      await tx.$executeRaw`
+        INSERT INTO payment_refunds (id, "orderId", "requestKey", method, "amountMinor", status, "providerRefundId", reason)
+        VALUES (${id}, ${orderId}, ${randomUUID()}::uuid, 'GATEWAY', ${amount},
+          ${remote.status}::"PaymentRefundStatus", ${remote.reference}, 'Verified provider refund')
+      `;
       await paymentAudit(tx, orderId, "payment.refund.external");
+      await enqueueOrderEmail(tx, orderId, `REFUND_${remote.status}`, id);
     }
     await updateRefundedStatus(tx, order, intent.amountMinor);
   });
 }
 
-export async function reconcileOrderRefunds(gateway: PaymentGateway, orderId: string) {
-  const intent = await prisma.paymentIntent.findUnique({ where: { orderId } });
+export async function reconcileOrderRefunds(gateway: PaymentGateway, orderId: string, db = prisma) {
+  const intent = await db.paymentIntent.findUnique({ where: { orderId } });
   if (!intent || !matchesGateway(intent, gateway)) return [];
   const refunds = await gateway.getRefunds(orderId);
-  await applyRefunds(orderId, refunds);
+  await applyRefunds(db, orderId, refunds);
   return refunds;
 }
 
-export async function reconcileRefund(gateway: PaymentGateway, id: string) {
-  const refund = await prisma.paymentRefund.findUnique({ where: { id }, include: {
-    order: { select: { paymentIntent: true } },
+export async function reconcileRefund(gateway: PaymentGateway, id: string, db = prisma) {
+  const refund = await db.paymentRefund.findUnique({ where: { id }, select: {
+    ...reconciliationFields, order: { select: { paymentIntent: true } },
   } });
   const intent = refund?.order.paymentIntent;
   if (!refund || !intent?.captureId || !matchesGateway(intent, gateway) ||
       !["REQUESTED", "PENDING"].includes(refund.status)) return;
   if (refund.providerRefundId) {
-    await reconcileOrderRefunds(gateway, refund.orderId);
+    await reconcileOrderRefunds(gateway, refund.orderId, db);
     return;
   }
 
   let remote = await gateway.getRefund(refund.orderId, id);
   if (!remote && refund.status === "REQUESTED" && !intent.reviewReason) {
     // A provider-side refund may have arrived since the operator authorized this request.
-    await reconcileOrderRefunds(gateway, refund.orderId);
-    const current = await prisma.paymentRefund.findUniqueOrThrow({ where: { id }, include: {
-      order: { select: { paymentIntent: true } },
+    await reconcileOrderRefunds(gateway, refund.orderId, db);
+    const current = await db.paymentRefund.findUniqueOrThrow({ where: { id }, select: {
+      status: true, order: { select: { paymentIntent: true } },
     } });
     if (current.status !== "REQUESTED" || current.order.paymentIntent?.reviewReason) return;
     // Use the globally unique local refund ID as the stable provider idempotency key.
@@ -162,12 +175,12 @@ export async function reconcileRefund(gateway: PaymentGateway, id: string) {
   if (remote) {
     if (remote.id !== id || remote.orderId !== refund.orderId || remote.paymentId !== intent.captureId ||
         remote.amountMinor !== Number(refund.amountMinor) || remote.currency !== intent.currency) {
-      await prisma.$transaction(async tx => {
+      await db.$transaction(async tx => {
         await lockPaymentOrder(tx, refund.orderId);
         await flagPayment(tx, await tx.paymentIntent.findUniqueOrThrow({ where: { orderId: refund.orderId } }), "REFUND_MISMATCH");
       });
       return;
     }
-    await applyRefunds(refund.orderId, [remote]);
+    await applyRefunds(db, refund.orderId, [remote]);
   }
 }

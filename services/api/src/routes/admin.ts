@@ -3,6 +3,7 @@ import { z } from "zod";
 import { audit, authorizeAdmin, recentMfaCutoff } from "../admin/security.js";
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
+import { adminJobRoutes } from "./admin-jobs.js";
 import { adminOrderRoutes } from "./admin-orders.js";
 import { adminCatalogueRoutes } from "./admin-catalogue.js";
 
@@ -12,6 +13,7 @@ const changeSchema = z.strictObject({ role: z.enum(["CUSTOMER", "STAFF"]) });
 export const adminRoutes: FastifyPluginAsync = async app => {
   await app.register(adminCatalogueRoutes);
   await app.register(adminOrderRoutes);
+  await app.register(adminJobRoutes);
   app.put("/users/:userId/role", async request => {
     const target = targetSchema.safeParse(request.params);
     const resource = target.success ? `user:${target.data.userId}` : "user:invalid";
@@ -43,7 +45,7 @@ export const adminRoutes: FastifyPluginAsync = async app => {
           throw new ApiError({ statusCode: 403, code: "FORBIDDEN", message: "Role change denied." });
         }
         if (customer.role !== role) {
-          await transaction.user.update({ where: { id: userId }, data: { role } });
+          await transaction.user.update({ where: { id: userId }, data: { role, recoveryWatermark: new Date() } });
           await transaction.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
           await transaction.passwordReset.deleteMany({ where: { userId } });
         }

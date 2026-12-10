@@ -38,7 +38,7 @@ GRANT INSERT (id, "productId", url, alt, "sortOrder", "isPrimary", "createdAt", 
 GRANT INSERT ON TABLE public.inventory_adjustments TO :"runtime_role";
 GRANT UPDATE ("usageCount", "updatedAt") ON TABLE public.coupons TO :"runtime_role";
 GRANT UPDATE ("firstName", "lastName", phone, "passwordHash", "emailVerifiedAt", "isActive",
-    "registrationPending", role, "updatedAt") ON TABLE public.users TO :"runtime_role";
+    "registrationPending", "recoveryWatermark", role, "updatedAt") ON TABLE public.users TO :"runtime_role";
 GRANT UPDATE ("tokenHash", "expiresAt", "revokedAt", "userAgent", "ipAddress", "updatedAt", "operatorMfaAt")
     ON TABLE public.sessions TO :"runtime_role";
 GRANT UPDATE ("orderId") ON TABLE public.order_requests TO :"runtime_role";
@@ -66,12 +66,16 @@ GRANT SELECT ON TABLE public.admin_audit, public.inventory_adjustments, public.o
 
 GRANT SELECT, INSERT ON TABLE public.payment_intents, public.payment_attempts, public.payment_events,
     public.payment_refunds TO :"runtime_role";
-GRANT UPDATE ("providerOrderId", status, "captureId", "reviewReason", "nextCheckAt")
+GRANT UPDATE ("providerOrderId", "checkoutRequestedAt", status, "captureId", "reviewReason", "nextCheckAt")
     ON TABLE public.payment_intents TO :"runtime_role";
 GRANT UPDATE ("processedAt", "nextCheckAt") ON TABLE public.payment_events TO :"runtime_role";
 GRANT UPDATE (status, "providerRefundId", "nextCheckAt") ON TABLE public.payment_refunds TO :"runtime_role";
 GRANT SELECT ON TABLE public.payment_intents, public.payment_attempts, public.payment_events TO :"audit_export_role";
 GRANT SELECT (id, "orderId", method, "amountMinor", status, "providerRefundId", "createdAt")
     ON TABLE public.payment_refunds TO :"audit_export_role";
+
+GRANT INSERT (id, kind, "dedupKey", "orderId", "encryptedPayload", "expiresAt") ON public.background_jobs TO :"runtime_role";
+GRANT SELECT ON public.failed_background_jobs TO :"runtime_role";
+GRANT EXECUTE ON FUNCTION public.retry_background_job(uuid) TO :"runtime_role";
 
 COMMIT;

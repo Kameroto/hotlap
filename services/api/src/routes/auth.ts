@@ -35,11 +35,12 @@ import {
 } from "../auth/refresh-token.js";
 
 import {
-  configuredResetDelivery, confirmPasswordReset, consumeAuthBudget, issuePasswordReset, resetRequestMessage,
-  type PasswordResetDelivery,
+  confirmPasswordReset, consumeAuthBudget, resetRequestMessage,
 } from "../auth/password-recovery.js";
 import { getRequestMetadata, setRefreshCookie } from "../auth/session-cookie.js";
 import { authenticateRequest } from "../auth/authenticate.js";
+import type { EmailConfiguration } from "../jobs/email.js";
+import { enqueueEncryptedJob, linkLifetimeMs } from "../jobs/outbox.js";
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
@@ -50,7 +51,7 @@ const GENERIC_LOGIN_ERROR =
 // Use the same scrypt work for a missing account as for an existing account.
 const DUMMY_PASSWORD_HASH = `scrypt$32768$8$1$${"0".repeat(32)}$${"0".repeat(128)}`;
 
-export type AuthRouteOptions = { passwordResetDelivery?: PasswordResetDelivery };
+export type AuthRouteOptions = { email?: EmailConfiguration | undefined };
 
 function toPublicUser(user: {
   id: string;
@@ -150,7 +151,7 @@ async function createSession({
 }
 
 export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
-  async (app, { passwordResetDelivery = configuredResetDelivery() }) => {
+  async (app, { email }) => {
     app.post("/password-reset/request", async (request, reply) => {
       const input = recoveryRequestSchema.safeParse(request.body);
       if (!input.success) {
@@ -159,14 +160,8 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
 
       const allowed = await consumeAuthBudget("reset-request-ip", request.ip, 10) &&
         await consumeAuthBudget("reset-request-email", input.data.email, 3);
-      if (allowed && passwordResetDelivery) {
-        // Resolve account existence and delivery after sending the generic response.
-        reply.raw.once("finish", () => {
-          void issuePasswordReset(input.data.email, passwordResetDelivery).catch(() => {
-            request.log.warn("Password reset delivery failed");
-          });
-        });
-      }
+      if (allowed && email) await enqueueEncryptedJob(prisma, email.key, "RESET_REQUEST",
+        `reset:${request.id}`, input.data, new Date(Date.now() + linkLifetimeMs));
       return reply.code(202).send({ message: resetRequestMessage });
     });
 
@@ -197,13 +192,8 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> =
       }
       const allowed = await consumeAuthBudget("register-ip", request.ip, 15) &&
         await consumeAuthBudget("register-email", input.data.email, 3);
-      if (allowed && passwordResetDelivery) {
-        reply.raw.once("finish", () => {
-          void issuePasswordReset(input.data.email, passwordResetDelivery, input.data).catch(() => {
-            request.log.warn("Registration delivery failed");
-          });
-        });
-      }
+      if (allowed && email) await enqueueEncryptedJob(prisma, email.key, "REGISTER_REQUEST",
+        `signup:${request.id}`, input.data, new Date(Date.now() + linkLifetimeMs));
       return reply.code(202).send({ message: "If registration can proceed, check your email for instructions." });
     });
 

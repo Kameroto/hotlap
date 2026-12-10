@@ -44,7 +44,7 @@ export const paymentRoutes: FastifyPluginAsync<PaymentOptions> = async (app, { g
       throw new ApiError({ statusCode: 429, code: "PAYMENT_RATE_LIMITED", message: "Try checking payment again shortly." });
     }
     if (!gateway) throw gatewayUnavailable();
-    const checkout = await reconcilePayment(gateway, orderId, action === "resume");
+    const checkout = await reconcilePayment(gateway, orderId, { openCheckout: action === "resume" });
     return { checkout };
   });
 

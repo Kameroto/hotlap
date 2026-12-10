@@ -1,3 +1,4 @@
+import { enqueueOrderEmail } from "../jobs/outbox.js";
 import {
   randomUUID,
 } from "node:crypto";
@@ -562,6 +563,8 @@ export async function createOrder({
             actor: userId, action: "payment.reserve", resource: `order:${order.id}`,
             outcome: "SUCCEEDED", correlationId: correlationId ?? randomUUID(),
           } });
+        } else {
+          await enqueueOrderEmail(transaction, order.id, "ORDER_CONFIRMED");
         }
         await transaction.orderRequest.update({
           where: requestWhere,

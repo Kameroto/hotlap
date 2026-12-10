@@ -89,6 +89,7 @@ model User {
   isActive        Boolean  @default(true)
   emailVerifiedAt DateTime?
   registrationPending Boolean @default(false)
+  recoveryWatermark DateTime?
 
   addresses     Address[]
   orders        Order[]
@@ -559,6 +560,7 @@ model OperatorChallenge {
   expiresAt    DateTime
   session      Session            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
+  @@index([expiresAt])
   @@map("operator_challenges")
 }
 
@@ -568,6 +570,7 @@ model OperatorMfaGrant {
   expiresAt DateTime
   user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([expiresAt])
   @@map("operator_mfa_grants")
 }
 
@@ -591,6 +594,7 @@ model PaymentIntent {
   mode            String
   createKey       String @unique @db.Uuid
   providerOrderId String?
+  checkoutRequestedAt DateTime?
   amountMinor     BigInt
   currency        String @default("INR") @db.Char(3)
   status          PaymentIntentStatus @default(RESERVED)
@@ -660,4 +664,57 @@ model PaymentRefund {
   @@unique([orderId, providerRefundId])
   @@index([status, nextCheckAt])
   @@map("payment_refunds")
+}
+
+enum BackgroundJobKind {
+  REGISTER_REQUEST
+  RESET_REQUEST
+  REGISTER_LINK
+  RESET_LINK
+  ORDER_CONFIRMED
+  ORDER_DISPATCHED
+  ORDER_DELIVERED
+  ORDER_CANCELLED
+  RETURN_APPROVED
+  RETURN_REJECTED
+  RETURN_RESOLVED
+  PAYMENT_CONFIRMED
+  RESERVATION_EXPIRED
+  LATE_PAYMENT
+  REFUND_REQUESTED
+  REFUND_PENDING
+  REFUND_SUCCEEDED
+  REFUND_REJECTED
+}
+
+enum BackgroundJobStatus {
+  READY
+  RUNNING
+  SUCCEEDED
+  FAILED
+  EXPIRED
+}
+
+model BackgroundJob {
+  id               String @id @db.Uuid
+  kind             BackgroundJobKind
+  dedupKey         String @unique
+  orderId          String?
+  encryptedPayload String?
+  status           BackgroundJobStatus @default(READY)
+  attempts         Int @default(0)
+  createdAt        DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)"))
+  availableAt      DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)"))
+  expiresAt        DateTime
+  leaseId          String? @db.Uuid
+  leaseUntil       DateTime?
+  failedAt         DateTime?
+  failureCode      String?
+  manualRetries    Int @default(0)
+
+  @@index([status, availableAt, createdAt])
+  @@index([status, leaseUntil])
+  @@index([expiresAt])
+  @@index([status, failedAt])
+  @@map("background_jobs")
 }

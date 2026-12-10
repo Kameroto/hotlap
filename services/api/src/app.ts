@@ -16,7 +16,8 @@ import { databaseRoutes } from "./routes/database.js";
 import { eventRoutes } from "./routes/events.js";
 import { healthRoutes } from "./routes/health.js";
 import { configuredCashfree } from "./payments/cashfree.js";
-import { startPaymentReconciliation } from "./payments/reconciliation.js";
+import { configuredEmail } from "./jobs/email.js";
+import { startBackgroundWork } from "./jobs/worker.js";
 import { paymentRoutes, type PaymentOptions } from "./routes/payments.js";
 import { orderRoutes } from "./routes/orders.js";
 import { productRoutes } from "./routes/products.js";
@@ -108,7 +109,7 @@ function normalizeError(
   };
 }
 
-export async function buildApp(authOptions: AuthRouteOptions = {}, payments: PaymentOptions = {
+export async function buildApp(authOptions: AuthRouteOptions = { email: configuredEmail() }, payments: PaymentOptions = {
   gateway: configuredCashfree(), onlineEnabled: env.ONLINE_PAYMENTS_ENABLED,
 }) {
   const logger =
@@ -168,6 +169,94 @@ export async function buildApp(authOptions: AuthRouteOptions = {}, payments: Pay
       }
     }
   });
+
+  app.setNotFoundHandler(
+    async (
+      request,
+      reply,
+    ) => {
+      const response: ErrorResponse = {
+        statusCode: 404,
+        error:
+          "Not Found",
+
+        code:
+          "ROUTE_NOT_FOUND",
+
+        message:
+          `Route ${request.method} ${request.url} was not found.`,
+      };
+
+      return reply
+        .code(404)
+        .send(response);
+    },
+  );
+
+  app.setErrorHandler(
+    async (
+      error,
+      request,
+      reply,
+    ) => {
+      const normalizedError =
+        normalizeError(error);
+
+      if (
+        normalizedError.statusCode >=
+        500
+      ) {
+        request.log.error(
+          {
+            code: normalizedError.code,
+            statusCode:
+              normalizedError.statusCode,
+          },
+          "Request failed",
+        );
+      } else {
+        request.log.warn(
+          {
+            statusCode:
+              normalizedError.statusCode,
+
+            code:
+              normalizedError.code,
+          },
+          "Request rejected",
+        );
+      }
+
+      const response: ErrorResponse = {
+        statusCode:
+          normalizedError.statusCode,
+
+        error:
+          normalizedError.error,
+
+        code:
+          normalizedError.code,
+
+        message:
+          normalizedError.statusCode >= 500
+            ? "An unexpected error occurred."
+            : normalizedError.message,
+
+        ...(normalizedError.statusCode < 500 && normalizedError.details !== undefined
+          ? {
+              details:
+                normalizedError.details,
+            }
+          : {}),
+      };
+
+      return reply
+        .code(
+          normalizedError.statusCode,
+        )
+        .send(response);
+    },
+  );
 
   await app.register(cors, {
     origin:
@@ -320,97 +409,9 @@ export async function buildApp(authOptions: AuthRouteOptions = {}, payments: Pay
     },
   );
 
-  app.setNotFoundHandler(
-    async (
-      request,
-      reply,
-    ) => {
-      const response: ErrorResponse = {
-        statusCode: 404,
-        error:
-          "Not Found",
-
-        code:
-          "ROUTE_NOT_FOUND",
-
-        message:
-          `Route ${request.method} ${request.url} was not found.`,
-      };
-
-      return reply
-        .code(404)
-        .send(response);
-    },
-  );
-
-  app.setErrorHandler(
-    async (
-      error,
-      request,
-      reply,
-    ) => {
-      const normalizedError =
-        normalizeError(error);
-
-      if (
-        normalizedError.statusCode >=
-        500
-      ) {
-        request.log.error(
-          {
-            code: normalizedError.code,
-            statusCode:
-              normalizedError.statusCode,
-          },
-          "Request failed",
-        );
-      } else {
-        request.log.warn(
-          {
-            statusCode:
-              normalizedError.statusCode,
-
-            code:
-              normalizedError.code,
-          },
-          "Request rejected",
-        );
-      }
-
-      const response: ErrorResponse = {
-        statusCode:
-          normalizedError.statusCode,
-
-        error:
-          normalizedError.error,
-
-        code:
-          normalizedError.code,
-
-        message:
-          normalizedError.statusCode >= 500
-            ? "An unexpected error occurred."
-            : normalizedError.message,
-
-        ...(normalizedError.statusCode < 500 && normalizedError.details !== undefined
-          ? {
-              details:
-                normalizedError.details,
-            }
-          : {}),
-      };
-
-      return reply
-        .code(
-          normalizedError.statusCode,
-        )
-        .send(response);
-    },
-  );
-
   await app.register(orderRoutes, { ...payments, prefix: "/api/v1" });
   await app.register(paymentRoutes, payments);
-  if (payments.gateway) startPaymentReconciliation(app, payments.gateway);
+  if (env.WORKER_DATABASE_URL) startBackgroundWork(app, env.WORKER_DATABASE_URL, authOptions.email, payments.gateway);
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   return app;
 }

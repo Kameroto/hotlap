@@ -7,11 +7,13 @@ import { ApiError } from "../utils/api-error.js";
 
 type AuditAction = Permission | "operator.mfa.verify" | "operator.mfa.enroll" |
   "operator.mfa.replace" | "operator.mfa.recover" | "operator.mfa.status" | "order.request.create";
-export type Permission = "database.read" | "operator.change" | "catalogue.read" |
+export type Permission = "jobs.read" | "jobs.retry" | "database.read" | "operator.change" | "catalogue.read" |
   "catalogue.product.create" | "catalogue.product.update" | "catalogue.product.status" |
   "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust" |
   "payment.refund" | "payment.reconcile" | "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
 const permissions: Record<Permission, readonly UserRole[]> = {
+  "jobs.read": ["ADMIN", "STAFF"],
+  "jobs.retry": ["ADMIN"],
   "database.read": ["ADMIN", "STAFF"],
   "operator.change": ["ADMIN"],
   "catalogue.read": ["ADMIN", "STAFF"],

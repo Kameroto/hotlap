@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { enqueueOrderEmail } from "../jobs/outbox.js";
 import { may, type Permission } from "../admin/security.js";
 import { Prisma, type OrderSupportKind, type UserRole } from "../generated/prisma/client.js";
 import { ApiError } from "../utils/api-error.js";
@@ -197,6 +198,7 @@ async function restoreStock(tx: Tx, lines: StockLine[], kind: OrderSupportKind, 
 async function cancelOrder(tx: Tx, order: OperationalOrder, actor: Actor, now: Date, note: string) {
   await restoreStock(tx, order.items, "CANCELLATION", actor);
   await updateOrder(tx, order, now, { status: "CANCELLED", cancelledAt: now, cancellationNote: note });
+  await enqueueOrderEmail(tx, order.id, "ORDER_CANCELLED");
 }
 
 async function updateSupportRequest(tx: Tx, order: OperationalOrder, input: Extract<OperatorAction, { requestId: string }>, actor: Actor, now: Date) {
@@ -241,6 +243,11 @@ async function updateSupportRequest(tx: Tx, order: OperationalOrder, input: Extr
   }
   await tx.orderSupportRequest.update({ where: { id: request.id }, data: change, select: { id: true } });
   if (input.action !== "APPROVE" || request.kind !== "CANCELLATION") await updateOrder(tx, order, now);
+  if (request.kind === "RETURN") {
+    const decisions = { APPROVE: "RETURN_APPROVED", REJECT: "RETURN_REJECTED", INSPECT: null, RESOLVE: "RETURN_RESOLVED" } as const;
+    const kind = decisions[input.action];
+    if (kind) await enqueueOrderEmail(tx, order.id, kind, request.id);
+  }
 }
 
 export async function performOrderAction(tx: Tx, id: string, input: OperatorAction, actor: Actor) {
@@ -252,21 +259,28 @@ export async function performOrderAction(tx: Tx, id: string, input: OperatorActi
   }
   if (!orderActions(order).includes(input.action)) throw unavailable();
   switch (input.action) {
-    case "CONFIRM": return updateOrder(tx, order, now, { status: "CONFIRMED", confirmedAt: now });
+    case "CONFIRM":
+      await updateOrder(tx, order, now, { status: "CONFIRMED", confirmedAt: now });
+      return enqueueOrderEmail(tx, id, "ORDER_CONFIRMED");
     case "START_PROCESSING": return updateOrder(tx, order, now, { status: "PROCESSING" });
     case "PACK": return updateOrder(tx, order, now, { status: "PACKED", packedAt: now });
     case "DISPATCH":
     case "UPDATE_TRACKING": {
       const tracking = { carrier: input.carrier, trackingReference: input.trackingReference };
       await tx.shipment.upsert({ where: { orderId: id }, create: { orderId: id, ...tracking }, update: tracking });
-      return updateOrder(tx, order, now, input.action === "DISPATCH" ? { status: "SHIPPED", shippedAt: now } : {});
+      if (input.action === "UPDATE_TRACKING") return updateOrder(tx, order, now);
+      await updateOrder(tx, order, now, { status: "SHIPPED", shippedAt: now });
+      return enqueueOrderEmail(tx, id, "ORDER_DISPATCHED");
     }
     case "OUT_FOR_DELIVERY": return updateOrder(tx, order, now, { status: "OUT_FOR_DELIVERY" });
-    case "DELIVER_PREPAID": return updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now });
+    case "DELIVER_PREPAID":
+      await updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now });
+      return enqueueOrderEmail(tx, id, "ORDER_DELIVERED");
     case "DELIVER":
       if (!order.total.equals(input.collectedAmount)) throw operationConflict("The collected amount must match the order total.");
-      return updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now,
+      await updateOrder(tx, order, now, { status: "DELIVERED", deliveredAt: now,
         paymentStatus: "PAID", codCollectionReference: input.collectionReference });
+      return enqueueOrderEmail(tx, id, "ORDER_DELIVERED");
     case "CANCEL": return cancelOrder(tx, order, actor, now, input.note);
   }
 }

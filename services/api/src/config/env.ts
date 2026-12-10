@@ -3,6 +3,21 @@ import "dotenv/config";
 import { isIP } from "node:net";
 import { z } from "zod";
 
+const postgresUrl = (value: string) => URL.canParse(value) &&
+  /^(postgresql|postgres):\/\//.test(value) && new URL(value).pathname.length > 1;
+function postgresLogin(value: string) {
+  try { return decodeURIComponent(new URL(value).username); }
+  catch { return ""; }
+}
+const httpsRelay = (value: string) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password && !url.hash && !url.search;
+};
+const independentSecret = (value: string) =>
+  /^[A-Za-z0-9_-]{43,}$/.test(value) && new Set(value).size >= 16 &&
+  !/change.?me|replace|example|placeholder/i.test(value);
+
 export const environmentSchema = z.object({
   NODE_ENV: z
     .enum([
@@ -61,9 +76,7 @@ export const environmentSchema = z.object({
       "DATABASE_URL is required.",
     )
     .refine(
-      (value) =>
-        URL.canParse(value) && /^(postgresql|postgres):\/\//.test(value) &&
-        new URL(value).pathname.length > 1,
+      postgresUrl,
       "DATABASE_URL must be a PostgreSQL connection string.",
     ),
 
@@ -88,12 +101,14 @@ export const environmentSchema = z.object({
     .max(365)
     .default(30),
 
-  PASSWORD_RESET_RELAY_URL: z.url().refine(value => {
-    if (!URL.canParse(value)) return false;
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && !url.hash && !url.search;
-  }, "Use an HTTPS relay URL with no credentials, query or fragment.").optional(),
+  PASSWORD_RESET_RELAY_URL: z.url().refine(httpsRelay, "Use an HTTPS relay URL with no credentials, query or fragment.").optional(),
   PASSWORD_RESET_RELAY_TOKEN: z.string().min(32).optional(),
+  EMAIL_RELAY_URL: z.url().refine(httpsRelay, "Use an HTTPS relay URL with no credentials, query or fragment.").optional(),
+  EMAIL_RELAY_TOKEN: z.string().min(32).optional(),
+  EMAIL_OUTBOX_KEY: z.string().refine(value =>
+    /^[A-Za-z0-9_-]{43}$/.test(value) && Buffer.from(value, "base64url").toString("base64url") === value &&
+    independentSecret(value), "Use a generated 32-byte base64url key.").optional(),
+  WORKER_DATABASE_URL: z.string().refine(postgresUrl, "Use a PostgreSQL connection string.").optional(),
 
   ONLINE_PAYMENTS_ENABLED: z.enum(["true", "false"]).default("false").transform(value => value === "true"),
   CASHFREE_MODE: z.enum(["sandbox", "production"]).optional(),
@@ -119,6 +134,29 @@ export const environmentSchema = z.object({
 ).refine(
   value => Boolean(value.PASSWORD_RESET_RELAY_URL) === Boolean(value.PASSWORD_RESET_RELAY_TOKEN),
   { path: ["PASSWORD_RESET_RELAY_URL"], message: "Configure both password reset relay settings or neither." },
+).refine(
+  value => Boolean(value.EMAIL_RELAY_URL) === Boolean(value.EMAIL_RELAY_TOKEN),
+  { path: ["EMAIL_RELAY_URL"], message: "Configure both email relay settings or neither." },
+).refine(
+  value => !value.WORKER_DATABASE_URL || (postgresUrl(value.DATABASE_URL) && postgresUrl(value.WORKER_DATABASE_URL) &&
+    !!postgresLogin(value.WORKER_DATABASE_URL) &&
+    postgresLogin(value.WORKER_DATABASE_URL) !== postgresLogin(value.DATABASE_URL)),
+  { path: ["WORKER_DATABASE_URL"], message: "Use a separate restricted PostgreSQL worker principal." },
+).refine(
+  value => !(value.EMAIL_RELAY_URL || value.PASSWORD_RESET_RELAY_URL) || !!value.EMAIL_OUTBOX_KEY,
+  { path: ["EMAIL_OUTBOX_KEY"], message: "Mail delivery requires an outbox encryption key." },
+).refine(
+  value => !value.EMAIL_OUTBOX_KEY || ![value.ACCESS_TOKEN_SECRET, value.EMAIL_RELAY_TOKEN,
+    value.PASSWORD_RESET_RELAY_TOKEN, value.CASHFREE_CLIENT_SECRET].includes(value.EMAIL_OUTBOX_KEY),
+  { path: ["EMAIL_OUTBOX_KEY"], message: "Use an encryption key distinct from authentication and provider secrets." },
+).refine(
+  value => value.NODE_ENV !== "production" || !(value.EMAIL_RELAY_URL || value.PASSWORD_RESET_RELAY_URL ||
+    value.CASHFREE_MODE) || !!value.WORKER_DATABASE_URL,
+  { path: ["WORKER_DATABASE_URL"], message: "Production mail and Cashfree require a dedicated worker connection." },
+).refine(
+  value => !value.EMAIL_RELAY_TOKEN || value.NODE_ENV !== "production" ||
+    (independentSecret(value.EMAIL_RELAY_TOKEN) && value.EMAIL_RELAY_TOKEN !== value.ACCESS_TOKEN_SECRET),
+  { path: ["EMAIL_RELAY_TOKEN"], message: "Use a distinct generated base64url secret for the production relay." },
 ).refine(
   value => value.NODE_ENV !== "production" || value.WEB_ORIGIN.startsWith("https://"),
   { path: ["WEB_ORIGIN"], message: "Production requires an HTTPS storefront origin." },

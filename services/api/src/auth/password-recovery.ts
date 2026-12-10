@@ -1,29 +1,10 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { env } from "../config/env.js";
+import type { BackgroundJob, Prisma } from "../generated/prisma/client.js";
+import { enqueueEncryptedJob, linkLifetimeMs } from "../jobs/outbox.js";
 import { prisma } from "../lib/prisma.js";
 import type { RegisterBody } from "./auth-schemas.js";
 import { hashPassword } from "./password.js";
-
-export type PasswordResetDelivery = (message: {
-  recipient: string;
-  resetUrl: string;
-}) => Promise<void>;
-
-export function configuredResetDelivery(): PasswordResetDelivery | undefined {
-  const { PASSWORD_RESET_RELAY_URL: url, PASSWORD_RESET_RELAY_TOKEN: token } = env;
-  if (!url || !token) return;
-  return async message => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(message),
-      redirect: "error",
-      signal: AbortSignal.timeout(5000),
-    });
-    await response.body?.cancel();
-    if (!response.ok) throw new Error("Password reset relay rejected the request");
-  };
-}
 
 export const resetRequestMessage =
   "If an eligible account exists, password reset instructions will be sent.";
@@ -48,38 +29,37 @@ export function hashResetToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export async function issuePasswordReset(
-  email: string, deliver: PasswordResetDelivery, registration?: RegisterBody,
-): Promise<void> {
+export async function issuePasswordReset(transaction: Prisma.TransactionClient,
+  email: string, job: BackgroundJob, key: Buffer, registration?: RegisterBody): Promise<void> {
+  if (registration) {
+    await transaction.$executeRaw`
+      INSERT INTO users (id, email, "firstName", "lastName", phone, "passwordHash", "isActive",
+        "registrationPending", "updatedAt")
+      VALUES (${randomUUID()}, ${registration.email}, ${registration.firstName}, ${registration.lastName},
+        ${registration.phone}, 'pending-email-verification', false, true, statement_timestamp() AT TIME ZONE 'UTC')
+      ON CONFLICT DO NOTHING
+    `;
+  }
+  const [user] = await transaction.$queryRaw<{
+    id: string; email: string; registrationPending: boolean; recoveryWatermark: Date | null;
+  }[]>`
+    SELECT id, email, "registrationPending", "recoveryWatermark" FROM "users" WHERE email = ${email}
+      AND role = 'CUSTOMER' AND ("isActive" OR "registrationPending") FOR UPDATE
+  `;
+  if (!user || (registration && !user.registrationPending) ||
+      (user.recoveryWatermark && user.recoveryWatermark >= job.createdAt)) return;
+
   const token = randomBytes(32).toString("base64url");
   const tokenHash = hashResetToken(token);
-  const identity = await prisma.$transaction(async transaction => {
-    if (registration) {
-      await transaction.user.createMany({
-        data: { ...registration, passwordHash: "pending-email-verification", isActive: false, registrationPending: true },
-        skipDuplicates: true,
-      });
-    }
-    const [user] = await transaction.$queryRaw<{ id: string; email: string; registrationPending: boolean }[]>`
-      SELECT id, email, "registrationPending" FROM "users" WHERE email = ${email}
-        AND role = 'CUSTOMER' AND ("isActive" OR "registrationPending") FOR UPDATE
-    `;
-    if (registration && !user?.registrationPending) return null;
-    if (!user) return null;
-
-    const expiresAt = new Date(Date.now() + 30 * 60_000);
-    await transaction.passwordReset.upsert({
-      where: { userId: user.id },
-      create: { userId: user.id, tokenHash, expiresAt },
-      update: { tokenHash, expiresAt },
-    });
-    return user;
+  const expiresAt = new Date(Date.now() + linkLifetimeMs);
+  await transaction.user.updateMany({ where: { id: user.id }, data: { recoveryWatermark: job.createdAt } });
+  await transaction.passwordReset.upsert({
+    where: { userId: user.id },
+    create: { userId: user.id, tokenHash, expiresAt },
+    update: { tokenHash, expiresAt },
   });
-  if (!identity) return;
-
-  const url = new URL("/reset-password", env.WEB_ORIGIN);
-  url.hash = new URLSearchParams({ token }).toString();
-  await deliver({ recipient: identity.email, resetUrl: url.toString() });
+  await enqueueEncryptedJob(transaction, key, user.registrationPending ? "REGISTER_LINK" : "RESET_LINK",
+    `recovery-link:${job.id}`, { userId: user.id, recipient: user.email, token }, expiresAt);
 }
 
 export async function confirmPasswordReset(token: string, password: string): Promise<boolean> {
@@ -100,7 +80,7 @@ export async function confirmPasswordReset(token: string, password: string): Pro
     });
     if (claimed.count !== 1) return false;
 
-    await transaction.user.update({ where: { id: user.id }, data: { passwordHash, emailVerifiedAt: now, ...(user.registrationPending ? { isActive: true, registrationPending: false } : {}) } });
+    await transaction.user.update({ where: { id: user.id }, data: { passwordHash, recoveryWatermark: now, emailVerifiedAt: now, ...(user.registrationPending ? { isActive: true, registrationPending: false } : {}) } });
     await transaction.session.updateMany({
       where: { userId: user.id, revokedAt: null }, data: { revokedAt: now },
     });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { PaymentIntent, Prisma } from "../generated/prisma/client.js";
+import type { PaymentIntent, Prisma, PrismaClient } from "../generated/prisma/client.js";
+import { enqueueOrderEmail } from "../jobs/outbox.js";
 import { prisma } from "../lib/prisma.js";
 import { orderNotFound } from "../orders/order-operations.js";
 import { ApiError } from "../utils/api-error.js";
@@ -36,20 +37,21 @@ async function releaseReservation(tx: PaymentTx, orderId: string, now: Date) {
   if (order.status !== "PENDING" || order.paymentStatus !== "PENDING") throw new Error("Invalid reservation state.");
   for (const line of order.items) {
     if (!line.productId) throw new Error("Reserved product is missing.");
-    await tx.product.update({ where: { id: line.productId }, data: { stockQuantity: { increment: line.quantity } } });
+    await tx.product.update({ where: { id: line.productId }, data: { stockQuantity: { increment: line.quantity } }, select: { id: true } });
   }
   if (order.couponId) {
-    await tx.coupon.update({ where: { id: order.couponId, usageCount: { gt: 0 } }, data: { usageCount: { decrement: 1 } } });
+    await tx.coupon.update({ where: { id: order.couponId, usageCount: { gt: 0 } }, data: { usageCount: { decrement: 1 } }, select: { id: true } });
   }
   await tx.paymentIntent.update({ where: { orderId }, data: { status: "EXPIRED" } });
   await tx.order.update({ where: { id: orderId }, data: {
     status: "CANCELLED", paymentStatus: "FAILED", cancelledAt: now,
-  } });
+  }, select: { id: true } });
   await paymentAudit(tx, orderId, "payment.expire");
+  await enqueueOrderEmail(tx, orderId, "RESERVATION_EXPIRED");
 }
 
-export async function expireReservation(orderId: string) {
-  await prisma.$transaction(async tx => {
+export async function expireReservation(orderId: string, db = prisma) {
+  await db.$transaction(async tx => {
     await lockPaymentOrder(tx, orderId);
     const intent = await tx.paymentIntent.findUniqueOrThrow({ where: { orderId } });
     const now = new Date();
@@ -64,8 +66,8 @@ function orderMatches(intent: PaymentIntent, remote: GatewayOrder) {
     (!intent.providerOrderId || intent.providerOrderId === remote.reference);
 }
 
-async function applySnapshot(orderId: string, remote: GatewayOrder, attempts: GatewayAttempt[]) {
-  return prisma.$transaction(async tx => {
+async function applySnapshot(db: PrismaClient, orderId: string, remote: GatewayOrder, attempts: GatewayAttempt[]) {
+  return db.$transaction(async tx => {
     await lockPaymentOrder(tx, orderId);
     const intent = await tx.paymentIntent.findUniqueOrThrow({ where: { orderId } });
     const now = new Date();
@@ -131,8 +133,9 @@ async function applySnapshot(orderId: string, remote: GatewayOrder, attempts: Ga
       } });
       await tx.order.update({ where: { id: orderId }, data: {
         paymentStatus: "PAID", ...(onTime && { status: "CONFIRMED", confirmedAt: now }),
-      } });
+      }, select: { id: true } });
       await paymentAudit(tx, orderId, onTime ? "payment.capture" : "payment.late_capture");
+      await enqueueOrderEmail(tx, orderId, onTime ? "PAYMENT_CONFIRMED" : "LATE_PAYMENT");
       return false;
     }
     if (intent.status === "RESERVED" && (intent.expiresAt <= now || ["EXPIRED", "TERMINATED"].includes(remote.status))) {
@@ -143,15 +146,24 @@ async function applySnapshot(orderId: string, remote: GatewayOrder, attempts: Ga
   });
 }
 
-export async function reconcilePayment(gateway: PaymentGateway, orderId: string, openCheckout = false) {
-  const intent = await prisma.paymentIntent.findUnique({ where: { orderId }, include: {
+export async function reconcilePayment(gateway: PaymentGateway, orderId: string,
+  { db = prisma, openCheckout = false, recoverCreate = false }: {
+    db?: PrismaClient; openCheckout?: boolean; recoverCreate?: boolean;
+  } = {}) {
+  if (openCheckout) await db.paymentIntent.updateMany({
+    where: { orderId, provider: gateway.provider, mode: gateway.mode, status: "RESERVED",
+      checkoutRequestedAt: null, expiresAt: { gt: new Date() }, reviewReason: null },
+    data: { checkoutRequestedAt: new Date() },
+  });
+  const intent = await db.paymentIntent.findUnique({ where: { orderId }, include: {
     order: { select: { userId: true, customerPhone: true } },
   } });
   if (!intent || !matchesGateway(intent, gateway)) return null;
 
   try {
     let remote = await gateway.getOrder(orderId);
-    if (!remote && openCheckout && !intent.providerOrderId && !intent.reviewReason &&
+    if (!remote && (openCheckout || recoverCreate) && intent.checkoutRequestedAt &&
+        !intent.providerOrderId && !intent.reviewReason &&
         intent.status === "RESERVED" && intent.expiresAt > new Date() && intent.order.userId) {
       try {
         remote = await gateway.createOrder({
@@ -165,13 +177,13 @@ export async function reconcilePayment(gateway: PaymentGateway, orderId: string,
     }
     if (!remote) return null;
     const attempts = orderMatches(intent, remote) ? await gateway.getAttempts(orderId) : [];
-    const resumable = await applySnapshot(orderId, remote, attempts);
+    const resumable = await applySnapshot(db, orderId, remote, attempts);
     if (openCheckout && resumable && remote.sessionId) {
       return { provider: gateway.provider, mode: gateway.mode, paymentSessionId: remote.sessionId };
     }
     return null;
   } finally {
-    if (intent.status === "RESERVED" && intent.expiresAt <= new Date()) await expireReservation(orderId);
+    if (intent.status === "RESERVED" && intent.expiresAt <= new Date()) await expireReservation(orderId, db);
   }
 }
 
