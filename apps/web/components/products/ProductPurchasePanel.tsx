@@ -12,7 +12,6 @@ import {
 
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import BuyNowButton from "@/components/cart/BuyNowButton";
-import { ProductQuantity, useProductQuantity } from "@/components/products/ProductQuantity";
 import ProductAvailability from "@/components/products/ProductAvailability";
 import ProductPrice from "@/components/products/ProductPrice";
 import ProductQuickSpecs from "@/components/products/ProductQuickSpecs";
@@ -42,8 +41,6 @@ type ProductPurchasePanelProps = {
 export default function ProductPurchasePanel({
   product,
 }: ProductPurchasePanelProps) {
-  const { quantity } = useProductQuantity();
-
   const {
     isSaved:
       productIsInWishlist,
@@ -174,9 +171,6 @@ export default function ProductPurchasePanel({
 
         <div className="mt-7 grid gap-3 sm:grid-cols-[1fr_auto]">
           <BuyNowButton
-            productId={
-              product.id
-            }
             productSlug={
               product.slug
             }
@@ -187,7 +181,7 @@ export default function ProductPurchasePanel({
               product.stockQuantity
             }
             size="xl"
-            className="group w-full"
+            className="hidden w-full md:inline-flex"
           />
 
           <Button
@@ -237,9 +231,7 @@ export default function ProductPurchasePanel({
           </Button>
         </div>
 
-        <ProductQuantity />
         <AddToCartButton
-          quantity={quantity}
           productId={
             product.id
           }
@@ -250,7 +242,7 @@ export default function ProductPurchasePanel({
             product.stockQuantity
           }
           size="lg"
-          className="mt-3 h-12 w-full border border-white/12 bg-white/[0.035] text-foreground shadow-none hover:border-primary/50 hover:bg-primary/[0.055] hover:text-primary"
+          className="mt-3 w-full max-md:hidden"
         />
 
         <div className="mt-7 grid gap-3 border-t border-white/8 pt-6 sm:grid-cols-3">

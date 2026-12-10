@@ -7,7 +7,6 @@ import {
 
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import BuyNowButton from "@/components/cart/BuyNowButton";
-import { ProductQuantity, useProductQuantity } from "@/components/products/ProductQuantity";
 import ProductAvailability from "@/components/products/ProductAvailability";
 import ProductPrice from "@/components/products/ProductPrice";
 
@@ -22,8 +21,6 @@ type MobilePurchaseBarProps = {
 export default function MobilePurchaseBar({
   product,
 }: MobilePurchaseBarProps) {
-  const { quantity } = useProductQuantity();
-
   const [footerIsVisible, setFooterIsVisible] =
     useState(false);
 
@@ -95,12 +92,8 @@ export default function MobilePurchaseBar({
           />
         </div>
 
-        <div className="mb-2">
-          <ProductQuantity />
-        </div>
         <div className="grid grid-cols-2 gap-2.5">
           <AddToCartButton
-            quantity={quantity}
             productId={
               product.id
             }
@@ -111,13 +104,10 @@ export default function MobilePurchaseBar({
               product.stockQuantity
             }
             size="default"
-            className="w-full border-white/15 bg-white/[0.045] px-3 text-foreground shadow-none hover:border-primary/50 hover:bg-primary/[0.055] hover:text-primary"
+            className="w-full"
           />
 
           <BuyNowButton
-            productId={
-              product.id
-            }
             productSlug={
               product.slug
             }

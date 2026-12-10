@@ -54,6 +54,7 @@ export default async function CheckoutPage({
         <div className="pointer-events-none absolute inset-0 opacity-[0.08] hotlap-grid-background" />
         <div className="pointer-events-none absolute top-0 right-[-12%] size-[520px] rounded-full bg-primary/[0.04] blur-[150px]" />
         <CheckoutForm
+          key={directProductSlug ?? (directCheckoutRequested ? "invalid-direct" : "cart")}
           directCheckoutRequested={
             directCheckoutRequested
           }

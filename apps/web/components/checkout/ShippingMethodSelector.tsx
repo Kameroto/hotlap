@@ -27,6 +27,8 @@ import {
 
 type ShippingMethodSelectorProps = {
   subtotal: number;
+  costs?: Record<ShippingMethodId, number>;
+  disabled?: boolean;
   selectedMethod: ShippingMethodId;
   onMethodChange: (
     method: ShippingMethodId,
@@ -38,6 +40,8 @@ type ShippingMethodSelectorProps = {
 
 export default function ShippingMethodSelector({
   subtotal,
+  costs,
+  disabled,
   selectedMethod,
   onMethodChange,
   register,
@@ -55,6 +59,7 @@ export default function ShippingMethodSelector({
 
   return (
     <fieldset
+      disabled={disabled}
       aria-describedby={
         error
           ? "checkout-shipping-error"
@@ -82,6 +87,7 @@ export default function ShippingMethodSelector({
       <div className="mt-6 grid gap-3">
         {shippingMethods.map(
           (method) => {
+            const cost = costs?.[method.id] ?? method.cost;
             const isSelected =
               selectedMethod ===
               method.id;
@@ -139,10 +145,10 @@ export default function ShippingMethodSelector({
                   </span>
 
                   <span className="shrink-0 font-bold text-foreground">
-                    {method.cost === 0
+                    {cost === 0
                       ? "Free"
                       : formatCurrency(
-                          method.cost,
+                          cost,
                           "INR",
                         )}
                   </span>

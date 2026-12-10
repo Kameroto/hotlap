@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { useState } from "react";
 
 import {
   LoaderCircle,
@@ -12,6 +13,7 @@ import type {
 } from "react-hook-form";
 
 import ProductImage from "@/components/products/ProductImage";
+import QuantityStepper from "@/components/ui/QuantityStepper";
 
 import {
   Button,
@@ -46,6 +48,18 @@ type CheckoutOrderSummaryProps = {
   confirmationError?: FieldError;
   isSubmitting: boolean;
   isDisabled: boolean;
+  direct?: {
+    quantity: number;
+    stock: number;
+    loading: boolean;
+    locked: boolean;
+    quoted: boolean;
+    issue?: string;
+    coupon: { code: string; message: string } | null;
+    onQuantityChange: (direction: -1 | 1) => void;
+    onCouponChange: (code?: string) => void;
+    onRetry: () => void;
+  };
 };
 
 export default function CheckoutOrderSummary({
@@ -62,7 +76,11 @@ export default function CheckoutOrderSummary({
   confirmationError,
   isSubmitting,
   isDisabled,
+  direct,
 }: CheckoutOrderSummaryProps) {
+  const [couponDraft, setCouponDraft] = useState("");
+  const hasPrices = !direct || direct.quoted;
+
   return (
     <aside className="h-fit self-start rounded-2xl border border-white/10 bg-[#101316] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.32)] sm:p-6 lg:sticky lg:top-24 lg:max-h-[calc(100dvh_-_7rem)] lg:overflow-y-auto lg:overscroll-contain">
       <p className="hotlap-kicker">
@@ -112,22 +130,72 @@ export default function CheckoutOrderSummary({
                     {product.name}
                   </span>
                 </Link>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Quantity: {item.quantity}
-                </p>
-                <p className="mt-2 text-sm font-bold text-foreground">
+                {direct ? (
+                  <QuantityStepper
+                    label={`Direct checkout quantity for ${product.name}`}
+                    itemName={product.name}
+                    quantity={direct.quantity}
+                    canDecrease={direct.quantity > 1}
+                    canIncrease={direct.quoted && direct.quantity < direct.stock}
+                    busy={direct.loading || isSubmitting}
+                    disabled={direct.locked || (direct.quoted && direct.stock === 0)}
+                    className="mt-2 w-full max-w-40"
+                    onChange={direct.onQuantityChange}
+                  />
+                ) : <p className="mt-1 text-sm text-muted-foreground">Quantity: {item.quantity}</p>}
+                {hasPrices && <p className="mt-2 text-sm font-bold text-foreground">
                   {formatCurrency(
                     item.lineTotal,
                     "INR",
                   )}
-                </p>
+                </p>}
               </div>
             </div>
           );
         })}
       </div>
 
-      <dl className="mt-6 space-y-4 border-t border-white/10 pt-6 text-sm">
+      {direct && (
+        <div className="mt-5 space-y-2">
+          {direct.loading && <p role="status" className="text-sm text-muted-foreground">Updating order summary…</p>}
+          {direct.issue && <p role="alert" className="text-sm text-destructive">{direct.issue}</p>}
+          {direct.issue && !direct.loading && !direct.locked && (!direct.quoted || direct.stock === 0) && (
+            <Button type="button" variant="outline" onClick={direct.onRetry}>Refresh order summary</Button>
+          )}
+          {!direct.locked && (
+            <>
+              <label htmlFor="direct-coupon" className="text-sm font-semibold">Coupon code</label>
+              <div className="flex flex-wrap gap-2">
+                <input id="direct-coupon" value={couponDraft} maxLength={50}
+                  disabled={direct.loading || isSubmitting || !direct.quoted || direct.stock === 0}
+                  onChange={(event) => setCouponDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (couponDraft.trim()) direct.onCouponChange(couponDraft);
+                    }
+                  }}
+                  className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-black/20 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                />
+                <Button type="button" variant="outline"
+                  disabled={!couponDraft.trim() || direct.loading || isSubmitting || !direct.quoted || direct.stock === 0}
+                  onClick={() => direct.onCouponChange(couponDraft)}>Apply</Button>
+              </div>
+            </>
+          )}
+          {direct.coupon && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <p role="status">{direct.coupon.code} · {direct.coupon.message}</p>
+              {!direct.locked && (
+                <Button type="button" variant="ghost" size="sm" disabled={direct.loading || isSubmitting}
+                  onClick={() => { setCouponDraft(""); direct.onCouponChange(); }}>Remove coupon</Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasPrices && <dl aria-live="polite" className="mt-6 space-y-4 border-t border-white/10 pt-6 text-sm">
         <div className="flex justify-between gap-4 text-muted-foreground">
           <dt>Subtotal</dt>
           <dd>
@@ -169,10 +237,10 @@ export default function CheckoutOrderSummary({
           <dt>Total</dt>
           <dd>{formatCurrency(total, "INR")}</dd>
         </div>
-      </dl>
+      </dl>}
 
       {onlineAvailable ? (
-        <fieldset className="mt-6 space-y-2 rounded-xl border border-border px-3 pb-3" disabled={isSubmitting}>
+        <fieldset className="mt-6 space-y-2 rounded-xl border border-border px-3 pb-3" disabled={isSubmitting || direct?.locked}>
           <legend className="px-1 text-sm font-semibold">Payment method</legend>
           <label className="flex min-h-11 items-center gap-2">
             <input type="radio" name="payment-method" checked={paymentMethod === "CASH_ON_DELIVERY"}

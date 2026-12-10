@@ -60,6 +60,7 @@ import type {
 
 import {
   createOrder,
+  getDirectCheckoutQuote,
   getPaymentOptions,
 } from "@/lib/api/orders";
 
@@ -92,7 +93,7 @@ import {
   useCartStore,
 } from "@/store/cart-store";
 
-import type { CreateOrderRequest } from "@/types/order";
+import type { CreateOrderRequest, DirectCheckoutQuote, DirectQuoteRequest } from "@/types/order";
 
 import type {
   Product,
@@ -148,6 +149,13 @@ type AddressLoadStatus =
   | "loading"
   | "loaded"
   | "error";
+
+type DirectQuoteSelection = Omit<DirectQuoteRequest, "productId">;
+
+type DirectQuoteResult = {
+  selection: DirectQuoteSelection;
+  userId: string;
+} & ({ quote: DirectCheckoutQuote; error?: never } | { quote?: never; error: string });
 
 type SubmissionFeedback = {
   type: "error" | "success";
@@ -256,6 +264,54 @@ export default function CheckoutForm({
     useRef(false);
 
   const checkoutAttempt = useRef<{ userId: string; attempt: CheckoutAttempt } | null>(null);
+
+  const userId = authStatus === "authenticated" ? user?.id : undefined;
+  const directProductId = directCheckoutRequested ? directProduct?.id : undefined;
+  const [directSelection, setDirectSelection] = useState<DirectQuoteSelection>({ quantity: 1 });
+  const [directResult, setDirectResult] = useState<DirectQuoteResult | null>(null);
+  const quoteChangeIsInFlight = useRef(false);
+  const [directAttemptState, setDirectAttemptState] = useState<{ userId: string; attempt: CheckoutAttempt | null } | null>(null);
+  const directAttemptIsReady = Boolean(userId && directAttemptState?.userId === userId);
+  const pendingDirectAttempt = directAttemptIsReady ? directAttemptState?.attempt ?? null : null;
+  const pendingDirect = pendingDirectAttempt?.direct;
+  const pendingForAnotherProduct = Boolean(pendingDirect && pendingDirect.purchase.productId !== directProductId);
+
+  useEffect(() => {
+    if (!userId || !directProductId) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        const inMemory = checkoutAttempt.current;
+        setDirectAttemptState({
+          userId,
+          attempt: inMemory?.userId === userId ? inMemory.attempt : readCheckoutAttempt(userId),
+        });
+      }
+    });
+    return () => { active = false; };
+  }, [directProductId, userId]);
+
+  useEffect(() => {
+    if (!userId || !directProductId || !directAttemptIsReady || pendingDirectAttempt) return;
+    const controller = new AbortController();
+    void getDirectCheckoutQuote({ productId: directProductId, ...directSelection }, controller.signal)
+      .then((quote) => {
+        if (!controller.signal.aborted) setDirectResult({ selection: directSelection, userId, quote });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setDirectResult({
+          selection: directSelection, userId,
+          error: getErrorMessage(error, "Unable to refresh the order summary."),
+        });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) quoteChangeIsInFlight.current = false;
+      });
+    return () => {
+      controller.abort();
+      quoteChangeIsInFlight.current = false;
+    };
+  }, [directProductId, directSelection, userId, directAttemptIsReady, pendingDirectAttempt]);
 
   const submissionFeedbackReference =
     useRef<HTMLDivElement>(null);
@@ -463,8 +519,7 @@ export default function CheckoutForm({
 
   const directCheckoutIsValid =
     directCheckoutRequested &&
-    directProduct !== null &&
-    directProduct.isInStock;
+    directProduct !== null;
 
   if (
     directCheckoutRequested &&
@@ -489,6 +544,9 @@ export default function CheckoutForm({
         >
           Browse Products
           <ArrowRight className="size-4" />
+        </Link>
+        <Link href="/account/orders" className={cn(buttonVariants({ variant: "ghost" }), "mt-7")}>
+          View Order History
         </Link>
       </CheckoutStateShell>
     );
@@ -695,63 +753,66 @@ export default function CheckoutForm({
     );
   }
 
-  const directCheckoutItems:
-    ServerCartItem[] =
-    directCheckoutIsValid
-      ? [
-          {
-            id: `direct-${directProduct.id}`,
-            quantity: 1,
-            lineTotal:
-              directProduct.price,
-            isPurchasable: true,
-            product: directProduct,
-          },
-        ]
-      : [];
+  const currentDirectResult = directResult?.selection === directSelection && directResult.userId === user.id
+    ? directResult : null;
+  const currentDirectQuote = currentDirectResult?.quote;
+  const directQuote = pendingDirect && !pendingForAnotherProduct ? pendingDirect.quote : currentDirectQuote;
+  const directQuoteIsLoading = directCheckoutIsValid && (!directAttemptIsReady || (!pendingDirectAttempt && !currentDirectResult));
+  const directQuantity = directQuote?.quantity ?? directSelection.quantity;
+  const directStock = directQuote?.stockQuantity ?? 0;
+  const directError = currentDirectResult?.error ?? (directQuote && (
+    directStock === 0 ? "This product is sold out."
+      : directQuote.quantity < directSelection.quantity
+        ? `Only ${directStock} available. Review your updated quantity.`
+        : undefined
+  ));
+  const shippingSelection = pendingDirect && !pendingForAnotherProduct
+    ? pendingDirect.shippingMethod === "EXPRESS" ? "express" : "standard"
+    : selectedShippingMethod;
+  const checkoutPaymentMethod = pendingDirect && !pendingForAnotherProduct ? pendingDirect.paymentMethod : paymentMethod;
 
-  const checkoutItems =
-    directCheckoutIsValid
-      ? directCheckoutItems
-      : cart?.items ?? [];
+  const checkoutItems: ServerCartItem[] = directCheckoutIsValid ? [{
+    id: `direct-${directProduct.id}`,
+    quantity: directQuantity,
+    lineTotal: directQuote?.subtotal ?? 0,
+    isPurchasable: directStock > 0,
+    product: directProduct,
+  }] : cart?.items ?? [];
 
-  const checkoutSubtotal =
-    directCheckoutIsValid
-      ? directProduct.price
-      : cart?.subtotal ?? 0;
+  const checkoutSubtotal = directCheckoutIsValid ? directQuote?.subtotal ?? 0 : cart?.subtotal ?? 0;
+  const checkoutDiscountAmount = directCheckoutIsValid ? directQuote?.discountAmount ?? 0 : cart?.discountAmount ?? 0;
+  const checkoutPromotionCode = directCheckoutIsValid
+    ? directQuote?.coupon?.code ?? null
+    : cart?.coupon?.isValid ? cart.coupon.code : null;
 
-  const checkoutDiscountAmount =
-    directCheckoutIsValid
-      ? 0
-      : cart?.discountAmount ?? 0;
-
-  const checkoutPromotionCode =
-    directCheckoutIsValid
-      ? null
-      : cart?.coupon?.isValid
-        ? cart.coupon.code
-        : null;
-
-  const checkoutTotalBeforeShipping =
-    directCheckoutIsValid
-      ? checkoutSubtotal
-      : cart?.totalBeforeShipping ??
-        checkoutSubtotal;
-
-  const shippingMethod =
-    getShippingMethod(
-      selectedShippingMethod,
-      checkoutSubtotal,
-    );
-
-  const total =
-    checkoutTotalBeforeShipping +
-    shippingMethod.cost;
+  const shippingMethod = getShippingMethod(shippingSelection, checkoutSubtotal);
+  const quotedShipping = directQuote?.shipping[shippingSelection === "express" ? "EXPRESS" : "STANDARD"];
+  const shippingCost = quotedShipping?.cost ?? shippingMethod.cost;
+  const total = quotedShipping?.total ?? (cart?.totalBeforeShipping ?? checkoutSubtotal) + shippingCost;
 
   const checkoutInitializationIsPending =
     addressLoadStatus === "idle" ||
     addressLoadStatus === "loading" ||
-    cartItemMutationIsPending;
+    (directCheckoutIsValid
+      ? pendingForAnotherProduct || (!pendingDirectAttempt && (
+          directQuoteIsLoading || !currentDirectQuote || directStock === 0 || currentDirectQuote.coupon?.isValid === false
+        ))
+      : cartItemMutationIsPending);
+
+  function pendingAttempt() {
+    return checkoutAttempt.current?.userId === user?.id
+      ? checkoutAttempt.current?.attempt
+      : user && readCheckoutAttempt(user.id);
+  }
+
+  function updateDirectSelection(next: DirectQuoteSelection) {
+    if (quoteChangeIsInFlight.current || submissionIsInFlight.current || isSubmitting ||
+        !directAttemptIsReady || pendingAttempt()) return;
+    quoteChangeIsInFlight.current = true;
+    setSubmissionFeedback(null);
+    setValue("confirmOrderDetails", false);
+    setDirectSelection(next);
+  }
 
   const checkoutSubmissionIsPending =
     isSubmitting ||
@@ -772,21 +833,48 @@ export default function CheckoutForm({
     setSubmissionFeedback(null);
 
     let startedNewAttempt = false;
+    let attemptWasSent = false;
+    let orderWasAccepted = false;
     try {
-      const usesSavedAddress =
-        values.addressMode ===
-          "saved" &&
-        values.addressId !== null;
+      const pending = pendingAttempt();
+      const resumedDirect = directCheckoutIsValid ? pending?.direct : undefined;
+      let purchase: CreateOrderRequest["directPurchase"];
+      let reviewedQuote: DirectCheckoutQuote | undefined;
+      if (directCheckoutIsValid) {
+        if (!directAttemptIsReady || quoteChangeIsInFlight.current || pendingForAnotherProduct) return;
+        if (pending) {
+          // A replay must reach the existing claim even if that order consumed the remaining stock.
+          purchase = resumedDirect?.purchase ?? { productId: directProduct.id, quantity: 1 };
+        } else {
+          if (!currentDirectQuote || directStock <= 0 || currentDirectQuote.coupon?.isValid === false) return;
+          const selection = { quantity: currentDirectQuote.quantity, couponCode: directSelection.couponCode };
+          try {
+            reviewedQuote = await getDirectCheckoutQuote({ productId: directProduct.id, ...selection });
+          } catch (error) {
+            setDirectResult({
+              selection: directSelection, userId: user.id,
+              error: getErrorMessage(error, "Unable to refresh the order summary."),
+            });
+            setValue("confirmOrderDetails", false);
+            throw error;
+          }
+          if (useAuthStore.getState().user?.id !== user.id) return;
+          setDirectResult({ selection: directSelection, userId: user.id, quote: reviewedQuote });
+          if (!reviewedQuote.stockQuantity || reviewedQuote.quoteToken !== currentDirectQuote.quoteToken) {
+            setValue("confirmOrderDetails", false);
+            throw new ApiClientError({
+              statusCode: 409,
+              code: "DIRECT_QUOTE_CHANGED",
+              message: "Stock or pricing changed. Review the updated order summary before placing your order.",
+            });
+          }
+          purchase = { productId: directProduct.id, ...selection, quoteToken: reviewedQuote.quoteToken };
+        }
+      }
 
+      const usesSavedAddress = values.addressMode === "saved" && values.addressId !== null;
       const request: CreateOrderRequest = {
-        directPurchase:
-          directCheckoutIsValid
-            ? {
-                productId:
-                  directProduct.id,
-                quantity: 1,
-              }
-            : undefined,
+        directPurchase: purchase,
 
         addressId: usesSavedAddress
           ? values.addressId
@@ -814,13 +902,10 @@ export default function CheckoutForm({
                 country: "India",
               },
 
-        shippingMethod:
-          values.shippingMethod ===
-          "express"
-            ? "EXPRESS"
-            : "STANDARD",
+        shippingMethod: resumedDirect?.shippingMethod ??
+          (values.shippingMethod === "express" ? "EXPRESS" : "STANDARD"),
 
-        paymentMethod,
+        paymentMethod: resumedDirect?.paymentMethod ?? paymentMethod,
 
         notes:
           values.orderNotes?.trim() ||
@@ -835,10 +920,7 @@ export default function CheckoutForm({
           message: "Your checkout session changed. Sign in and review your order details.",
         });
       }
-      const pending = checkoutAttempt.current?.userId === user.id
-        ? checkoutAttempt.current.attempt
-        : readCheckoutAttempt(user.id);
-      if (pending && pending.fingerprint !== fingerprint) {
+      if (pendingAttempt()?.key !== pending?.key || (pending && pending.fingerprint !== fingerprint)) {
         throw new ApiClientError({
           statusCode: 409,
           code: "UNRESOLVED_CHECKOUT_ATTEMPT",
@@ -846,15 +928,24 @@ export default function CheckoutForm({
         });
       }
 
-      const attempt = pending ?? { key: crypto.randomUUID(), fingerprint };
+      const attempt: CheckoutAttempt = pending ?? {
+        key: crypto.randomUUID(),
+        fingerprint,
+        direct: purchase && reviewedQuote ? {
+          purchase, quote: reviewedQuote, shippingMethod: request.shippingMethod, paymentMethod: request.paymentMethod,
+        } : undefined,
+      };
       startedNewAttempt = !pending;
       checkoutAttempt.current = { userId: user.id, attempt };
       saveCheckoutAttempt(user.id, attempt);
+      if (directCheckoutIsValid) setDirectAttemptState({ userId: user.id, attempt });
+      attemptWasSent = true;
       const response = await createOrder(request, attempt.key);
+      orderWasAccepted = true;
 
       checkoutAttempt.current = null;
       saveCheckoutAttempt(user.id, null);
-      if (paymentMethod === "ONLINE") {
+      if (request.paymentMethod === "ONLINE") {
         if (!directCheckoutIsValid) void refreshCart().catch(() => {});
         router.push(`/account/orders/${response.order.id}`);
         return;
@@ -907,10 +998,11 @@ export default function CheckoutForm({
     } catch (error) {
       // These business rejections follow a successful claim and rollback,
       // so there was no committed order for this key when the claim was made.
-      if (error instanceof ApiClientError && (
+      if (attemptWasSent && error instanceof ApiClientError && (
         [
           "DELIVERY_ADDRESS_REQUIRED", "ADDRESS_NOT_FOUND", "EMPTY_CART",
           "INSUFFICIENT_STOCK", "PRODUCT_UNAVAILABLE", "CART_COUPON_INVALID",
+          "DIRECT_COUPON_INVALID", "DIRECT_QUOTE_CHANGED", "DIRECT_TOTAL_OUT_OF_RANGE",
         ].includes(error.code) ||
         (startedNewAttempt && [
           "INVALID_ORDER_INFORMATION", "INVALID_IDEMPOTENCY_KEY", "ONLINE_PAYMENT_UNAVAILABLE", "ONLINE_PAYMENT_MINIMUM",
@@ -919,6 +1011,11 @@ export default function CheckoutForm({
       )) {
         checkoutAttempt.current = null;
         saveCheckoutAttempt(user.id, null);
+        if (directCheckoutIsValid) {
+          setDirectAttemptState({ userId: user.id, attempt: null });
+          setDirectSelection({ quantity: directQuantity, couponCode: pendingDirect?.purchase.couponCode ?? directSelection.couponCode });
+          setValue("confirmOrderDetails", false);
+        }
       }
 
       const message = getErrorMessage(
@@ -978,8 +1075,11 @@ export default function CheckoutForm({
           () => undefined,
         );
       }
-      submissionIsInFlight.current = false;
-      setSubmissionIsPending(false);
+    } finally {
+      if (!orderWasAccepted) {
+        submissionIsInFlight.current = false;
+        setSubmissionIsPending(false);
+      }
     }
   }
 
@@ -1026,6 +1126,13 @@ export default function CheckoutForm({
             )}
             <p>{submissionFeedback.message}</p>
           </div>
+        )}
+
+        {directCheckoutIsValid && pendingDirectAttempt && (
+          <p role="status" className="mb-6 rounded-xl border border-primary/30 p-4 text-sm">
+            An earlier checkout is unresolved. Retry with the original delivery details or{" "}
+            <Link href="/account/orders" className="font-semibold text-primary underline">view Order History</Link>.
+          </p>
         )}
 
         <form
@@ -1169,9 +1276,12 @@ export default function CheckoutForm({
                 subtotal={
                   checkoutSubtotal
                 }
-                selectedMethod={
-                  selectedShippingMethod
-                }
+                costs={directQuote && {
+                  standard: directQuote.shipping.STANDARD.cost,
+                  express: directQuote.shipping.EXPRESS.cost,
+                }}
+                disabled={directCheckoutIsValid && (checkoutSubmissionIsPending || Boolean(pendingDirect))}
+                selectedMethod={shippingSelection}
                 onMethodChange={
                   setSelectedShippingMethod
                 }
@@ -1226,8 +1336,8 @@ export default function CheckoutForm({
             </div>
 
             <CheckoutOrderSummary
-              onlineAvailable={onlineAvailable}
-              paymentMethod={paymentMethod}
+              onlineAvailable={onlineAvailable || checkoutPaymentMethod === "ONLINE"}
+              paymentMethod={checkoutPaymentMethod}
               onPaymentMethodChange={setPaymentMethod}
               items={checkoutItems}
               subtotal={
@@ -1240,7 +1350,7 @@ export default function CheckoutForm({
                 checkoutPromotionCode
               }
               shippingCost={
-                shippingMethod.cost
+                shippingCost
               }
               total={total}
               register={register}
@@ -1250,6 +1360,25 @@ export default function CheckoutForm({
               isSubmitting={
                 checkoutSubmissionIsPending
               }
+              direct={directCheckoutIsValid ? {
+                quantity: directQuantity,
+                stock: directStock,
+                loading: directQuoteIsLoading,
+                quoted: Boolean(directQuote),
+                locked: Boolean(pendingDirectAttempt),
+                issue: pendingDirectAttempt ? undefined : directError,
+                coupon: directQuote?.coupon ?? null,
+                onQuantityChange: (direction) => {
+                  const quantity = directQuantity + direction;
+                  if (quantity >= 1 && (direction === -1 || quantity <= directStock)) {
+                    updateDirectSelection({ ...directSelection, quantity });
+                  }
+                },
+                onCouponChange: (code) => updateDirectSelection({
+                  quantity: directQuantity, couponCode: code?.trim().toUpperCase(),
+                }),
+                onRetry: () => updateDirectSelection({ ...directSelection }),
+              } : undefined}
               isDisabled={
                 checkoutInitializationIsPending
               }

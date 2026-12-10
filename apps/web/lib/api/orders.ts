@@ -5,9 +5,17 @@ import {
 import type {
   CreateOrderRequest,
   CreateOrderSupportRequest,
+  DirectCheckoutQuote,
+  DirectQuoteRequest,
   OrderDetailsResponse,
   OrdersResponse,
 } from "@/types/order";
+
+export function getDirectCheckoutQuote(request: DirectQuoteRequest, signal?: AbortSignal) {
+  return apiRequest<DirectCheckoutQuote>("/orders/direct-quote", {
+    method: "POST", body: JSON.stringify(request), signal,
+  });
+}
 
 export async function createOrder(
   request: CreateOrderRequest,

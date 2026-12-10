@@ -139,10 +139,7 @@ export type OrderDetailsResponse = {
 };
 
 export type CreateOrderRequest = {
-  directPurchase?: {
-    productId: string;
-    quantity: 1;
-  };
+  directPurchase?: DirectQuoteRequest & { quoteToken?: string };
 
   addressId?: string | null;
 
@@ -164,6 +161,22 @@ export type CreateOrderRequest = {
   paymentMethod: "CASH_ON_DELIVERY" | "ONLINE";
 
   notes?: string | null;
+};
+
+export type DirectQuoteRequest = {
+  productId: string;
+  quantity: number;
+  couponCode?: string;
+};
+
+export type DirectCheckoutQuote = {
+  quantity: number;
+  stockQuantity: number;
+  subtotal: number;
+  discountAmount: number;
+  coupon: { code: string; isValid: boolean; message: string } | null;
+  shipping: Record<CreateOrderRequest["shippingMethod"], { cost: number; total: number }>;
+  quoteToken: string;
 };
 
 export type OrderTimelineStep = {

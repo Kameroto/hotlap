@@ -19,7 +19,6 @@ import ProductDetailError from "@/components/products/ProductDetailError";
 import ProductGallery from "@/components/products/ProductGallery";
 import ProductFaq from "@/components/products/ProductFaq";
 import MobilePurchaseBar from "@/components/products/MobilePurchaseBar";
-import { ProductQuantityProvider } from "@/components/products/ProductQuantity";
 import ProductPurchasePanel from "@/components/products/ProductPurchasePanel";
 import ProductRecommendations from "@/components/products/ProductRecommendations";
 import ProductReviews from "@/components/products/ProductReviews";
@@ -98,8 +97,7 @@ export default async function ProductDetailsPage({
     );
 
   return (
-    <ProductQuantityProvider key={product.id} product={product}>
-      <main className="overflow-x-clip bg-[#080a0c] pb-[calc(13rem+env(safe-area-inset-bottom))] md:pb-0">
+    <main className="overflow-x-clip bg-[#080a0c] pb-[calc(10rem+env(safe-area-inset-bottom))] md:pb-0">
         <RecentlyViewedTracker
           productSlug={
             product.slug
@@ -286,7 +284,6 @@ export default async function ProductDetailsPage({
             product
           }
         />
-      </main>
-    </ProductQuantityProvider>
+    </main>
   );
 }

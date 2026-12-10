@@ -462,7 +462,6 @@ export default function ProductCard({
             </div>
 
             <AddToCartButton
-              showQuantityControls
               productId={
                 product.id
               }
