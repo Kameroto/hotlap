@@ -516,3 +516,40 @@ checkout. Shipment and return grants permit inserts and scoped updates. The
 export identity can read the append-only restoration ledger and administrative
 audit entries, which share a correlation ID. The shared runtime remains trusted
 with its operational writes.
+
+## Phase 6C Cashfree configuration
+
+Deploy additive migration `20261210150000_cashfree_payments` as the
+migration owner, regenerate the Prisma client and reapply
+`prisma/ops/runtime-grants.sql` before deploying the API. Payment amount and
+attempt records are protected from runtime updates. The runtime can append
+financial records and update scoped status and retry fields. Audit export can
+read financial references, amounts and state, with refund reasons and COD
+transfer references restricted to the operator application.
+
+Set `WEB_ORIGIN` to the exact HTTPS storefront origin and
+`PAYMENT_WEBHOOK_ORIGIN` to the public HTTPS API origin. Store
+`CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` in the API secret store and set
+`CASHFREE_MODE=sandbox` for an authorized sandbox rehearsal. Leave
+`ONLINE_PAYMENTS_ENABLED=false` until ready to accept checkout. Keep sandbox
+and production data and credentials isolated. Cashfree requires the storefront
+domain to be allowlisted for hosted checkout. Configure signed payment status
+and refund notifications for `/api/v1/webhooks/cashfree`. Use Cashfree PG API
+version `2026-01-01` and the webhook versions offered for each event group.
+Preserve the raw request bytes at ingress. Validate redirect recovery,
+Cashfree callbacks, retry behaviour and any production script policy against
+these domains in the authorized sandbox. See [hosted checkout](https://www.cashfree.com/docs/payments/online/web/redirect),
+[payment events](https://www.cashfree.com/docs/api-reference/payments/latest/payments/webhooks),
+[refund events](https://www.cashfree.com/docs/api-reference/payments/latest/refunds/webhooks)
+and [signature verification](https://www.cashfree.com/docs/payments/online/webhooks/signature-verification).
+
+The webhook authenticates the signed timestamp and raw body, then durably
+deduplicates receipts by a digest of their signed payload. The timestamp
+remains valid for authenticated delayed retries. Financial transitions require
+a separate Cashfree API read. Logs exclude provider response bodies, signing
+material and session IDs. Monitor delayed inbox processing, overdue
+reservations, stuck refunds and the operator review queue using restricted
+financial data. Export transactional audits independently. Customer payment
+recovery requires order ownership. Refund authorization and manual
+reconciliation require an active ADMIN session with recent MFA. Operator
+payment reads are available to ADMIN and STAFF under the existing MFA policy.

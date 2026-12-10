@@ -165,3 +165,57 @@ Apply additive migration `20261208150000_order_operations`, update runtime grant
 and regenerate Prisma Client before enabling the feature. Historical orders keep
 their status, payment state, amounts and purchase snapshots. Legacy shipment, delivery and COD evidence fields retain their recorded values
 or stay empty.
+
+## Phase 6C online payment integrity
+
+Cashfree hosted checkout is off by default. The same authenticated checkout
+and idempotency contract applies to COD and online purchases. Online checkout
+returns an unpaid order for recovery from Order History. Cart checkout consumes
+the cart in the reservation transaction. If the hold expires, the customer can
+add the purchase lines back from the order page at current prices and stock.
+
+Online checkout computes INR amounts in integer paise. A 30-minute inventory
+and coupon hold, pending order, purchase snapshot, request key and audit commit
+together. Available stock and coupon usage include outstanding holds. Matching
+capture converts the hold into a purchase. Expiry returns stock and frees the
+coupon in one transaction. Cashfree order creation uses the order ID and a
+persisted idempotency key. Reopening checkout recovers the same session and
+allows a new attempt on that Cashfree order. The application saves no session
+tokens or card data.
+
+The API compares the stored IDs, currency, amount, expiry and captured payment
+against Cashfree. A browser return only starts verification. Verified success
+within the window can confirm an order while its reservation is still held.
+A capture after the reservation is released keeps the order cancelled and
+appears in the operator payment review queue with the verified amount available
+to refund. Multiple captured attempts and mismatches pause automated
+fulfilment and refund initiation for operator review. Review compares Cashfree
+records and supporting settlement evidence. Cashfree’s create-refund endpoint
+targets the order, so a capture discrepancy must be resolved through the
+Cashfree dashboard and support workflow before release.
+
+Refund authorization locks the order. Pending and successful amounts count
+towards the original captured balance. Verified success changes payment
+status to partially or fully refunded. A full refund before dispatch lets an
+administrator cancel the order and restock it through the existing audited
+cancellation action. Returns after delivery use the existing inspection and
+restocking workflow. A COD refund records an already verified external
+transfer against a delivered order with COD collection evidence. Refund
+execution changes payment records. Cancellation and return resolution change
+physical inventory.
+
+The API worker claims small batches from PostgreSQL with retry timestamps.
+It polls recent intents for 30 days and continues processing outstanding
+refunds and signed notifications beyond that window. Administrators can
+queue older orders for verification. Cashfree may automatically refund extra
+attempts. The refundable balance is tied to the original verified capture.
+Verify dashboard and settlement discrepancies before initiating an external
+refund. Keep the worker running and Cashfree configured while draining
+existing payment work after closing online checkout to new purchases.
+
+For mocked verification, use the disposable database guard above, include
+`20261210150000_cashfree_payments` in the migrations and apply the runtime
+grants with synthetic roles `hotlap_213_runtime` and `hotlap_213_audit`.
+Run `services/api/tests/cashfree-payments.integration.ts` with the same
+Node and TSX invocation as the order integrity suite. It injects a mock
+transport into the Cashfree adapter and uses Fastify injection for the API.
