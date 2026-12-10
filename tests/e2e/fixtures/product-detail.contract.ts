@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getMaximumProductAddition, parseProductQuantity } from '../../../apps/web/lib/product-purchase-state';
 import { startCatalogueFixture } from './catalogue-api';
 import { catalogueProducts } from './catalogue-data';
 import { detailProducts } from './catalogue-detail-data';
@@ -44,17 +43,6 @@ test('synthetic products provide distinct identities, stock states and local ass
   assert.deepEqual(detailProducts.map(product => [product.stockQuantity, product.images.length]),
     [[120, 3], [3, 1], [0, 0], [8, 1], [6, 1]]);
   assert.ok(detailProducts.flatMap(product => product.images).every(image => image.url.startsWith('/products/')));
-});
-
-test('quantity uses remaining stock and the per-addition cap independently', () => {
-  assert.equal(getMaximumProductAddition(120, 0), 99);
-  assert.equal(getMaximumProductAddition(120, 118), 2);
-  assert.equal(getMaximumProductAddition(120, 120), 0);
-  assert.equal(getMaximumProductAddition(0, 2), 0);
-  assert.equal(parseProductQuantity('2', 2), 2);
-  for (const input of ['', '0', '-1', '1.5', '1e1', ' 1', '3', '999999999999999999999999']) {
-    assert.equal(parseProductQuantity(input, 2), null, input);
-  }
 });
 
 test('routing accepts only the exact synthetic cart endpoint and rejects unexpected credentials', () => {

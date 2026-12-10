@@ -49,8 +49,7 @@ test.describe('guest storefront cart', () => {
     await expect(quantity(listing, discount.name, 1)).toBeVisible();
     await adjust(listing, 'Decrease', discount.name).click();
     await expect(listing.getByRole('button', { name: `Add ${discount.name} to cart` })).toHaveText('Add to Cart');
-    await page.goBack();
-    await expect(add).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Cart with 0 items' })).toBeVisible();
     expect(cart.additions).toEqual([{ productId: discount.id, quantity: 1 }]);
     expect(cart.operations.filter(operation => operation.operation !== 'cart')).toEqual([
       { operation: 'update', productId: discount.id, quantity: 2, status: 200 },

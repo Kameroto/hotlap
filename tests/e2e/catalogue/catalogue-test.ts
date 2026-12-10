@@ -21,9 +21,10 @@ import { detailProducts } from '../fixtures/catalogue-detail-data';
 
 type DetailCartObserved = {
   additions: { productId?: string; quantity?: number }[];
-  checkoutAttempts: { key: string; status: number }[];
+  checkoutAttempts: { key: string; status: number; quantity?: number }[];
   release: () => void;
   releaseOperation: (key: string) => void;
+  quotes: { status: number; quantity?: number }[];
   operations: { operation: string; productId?: string; quantity?: number; status: number; guestTokenPresent?: boolean }[];
 };
 
@@ -55,6 +56,10 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         testInfo.config.metadata.production !== true || detailCartOptions.authenticated)) {
       throw new Error('Recovery mocks require explicit signed-out production acceptance configuration');
     }
+    if (detailCartOptions?.directCheckout && (testInfo.config.metadata.production !== true ||
+      testInfo.config.metadata.acceptanceSurface !== true || !detailCartOptions.authenticated || !detailCartOptions.cartRegression)) {
+      throw new Error('Direct checkout mocks require explicit authenticated production acceptance configuration');
+    }
     const regression = detailCartOptions?.cartRegression;
     if (regression && testInfo.config.metadata.cartRegression !== true) {
       throw new Error('Cart mutations require the dedicated cart configuration');
@@ -62,6 +67,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     const detailCart = detailCartOptions && createDetailCart(detailCartOptions);
     const operations: DetailCartObserved['operations'] = [];
     const checkoutAttempts: DetailCartObserved['checkoutAttempts'] = [];
+    const quotes: DetailCartObserved['quotes'] = [];
     const interruptedCheckoutRequests = new WeakSet<Request>();
     const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
     const released = new Set<string>();
@@ -235,6 +241,25 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
           await route.fulfill({ status: result.status, headers: cors, json: result.body });
           return;
         }
+        if (detailMock === 'direct-quote') {
+          let body: unknown;
+          try { body = request.postDataJSON(); } catch { body = undefined; }
+          const result = !request.isNavigationRequest() && request.resourceType() === 'fetch' &&
+            request.frame() === page.mainFrame() && detailCart.quote(body);
+          if (!result || quotes.length >= 30) {
+            record(method, url, 'blocked');
+            unexpected.push('Rejected unexpected synthetic direct quote request');
+            await route.abort('blockedbyclient');
+            return;
+          }
+          const quantity = 'quantity' in result.body ? result.body.quantity : undefined;
+          quotes.push({ status: result.status, quantity });
+          if (result.status === 503) expectedMockErrors.set(request, 503);
+          if (detailCartOptions.directCheckout?.holdQuantityChange && quantity === 2) await hold('direct-quote');
+          record(method, url, 'mock-direct-quote');
+          await route.fulfill({ status: result.status, headers: cors, json: result.body });
+          return;
+        }
         if (detailMock === 'checkout') {
           let body: unknown;
           try { body = request.postDataJSON(); } catch { body = undefined; }
@@ -246,7 +271,9 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
             await route.abort('blockedbyclient');
             return;
           }
-          checkoutAttempts.push({ key: result.key, status: result.status });
+          checkoutAttempts.push({
+            key: result.key, status: result.status, quantity: 'quantity' in result ? result.quantity : undefined,
+          });
           record(method, url, 'mock-detail-checkout');
           if (result.status === 0) {
             interruptedCheckoutRequests.add(request);
@@ -377,7 +404,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
     try {
       await use({
         decisions, unexpected, authorizeCanonicalRedirect,
-        detailCart: detailCart && { additions, operations, checkoutAttempts, releaseOperation, release: () => pendingAddition.resolve() },
+        detailCart: detailCart && { additions, operations, quotes, checkoutAttempts, releaseOperation, release: () => pendingAddition.resolve() },
       });
     } finally {
       pendingAddition.resolve();

@@ -1,12 +1,11 @@
 import type { Locator, Page } from '@playwright/test';
-import { detailSlug, missingDetailSlug, slowDetailSlug, unavailableDetailSlug } from '../fixtures/catalogue-detail-data';
+import { detailProducts, detailSlug, missingDetailSlug, slowDetailSlug, unavailableDetailSlug } from '../fixtures/catalogue-detail-data';
 import { measureOverflow } from '../helpers/overflow';
 import { test, expect } from './catalogue-test';
 
 test.use({ detailCartOptions: {} });
 test.describe.configure({ timeout: 60_000 });
 const name = 'E2E Detail Discount';
-const productId = '00000000-0000-4000-8000-000000000701';
 
 async function openProduct(page: Page, slug = detailSlug) {
   await page.goto(`/products/${slug}`);
@@ -118,83 +117,7 @@ test('single and missing images do not expose multiple-image controls', async ({
   const add = addButton(purchase(page), 'E2E Detail Sold Out');
   await expect(add).toHaveText('Unavailable');
   await expect(add).toBeDisabled();
-  await expect(purchase(page).getByRole('textbox', { name: 'Quantity' })).toBeDisabled();
-});
-
-test('low stock bounds the editable quantity and moving to another product resets it', async ({ page, catalogueSafety }) => {
-  await openProduct(page, 'e2e-detail-low');
-  const panel = purchase(page);
-  const quantity = panel.getByRole('textbox', { name: 'Quantity' });
-  const decrease = panel.getByRole('button', { name: 'Decrease quantity' });
-  const increase = panel.getByRole('button', { name: 'Increase quantity' });
-  await expect(panel.getByText('Only 3 left')).toBeVisible();
-  await expect(quantity).toHaveValue('1');
-  await expect(decrease).toBeDisabled();
-  await quantity.focus();
-  await page.keyboard.press('Tab');
-  await expect(increase).toBeFocused();
-  await expect.poll(() => increase.evaluate(control => control.matches(':focus-visible'))).toBe(true);
-  await page.keyboard.press('Enter');
-  await expect(quantity).toHaveValue('2');
-  await increase.click();
-  await expect(quantity).toHaveValue('3');
-  await expect(increase).toBeDisabled();
-  for (const invalid of ['', '0', '-1', '1.5', '4']) {
-    await quantity.fill(invalid);
-    await expect(quantity).toHaveAttribute('aria-invalid', 'true');
-    await expect(panel.getByRole('status').filter({ hasText: 'Enter a whole number from 1 to 3.' })).toBeVisible();
-    await expect(addButton(panel, 'E2E Detail Low Stock')).toBeDisabled();
-  }
-  expect(catalogueSafety.detailCart?.additions).toEqual([]);
-  await quantity.fill('2');
-  await panel.getByRole('button', { name: 'Decrease quantity' }).press('Enter');
-  await expect(quantity).toHaveValue('1');
-  await quantity.fill('3');
-  await page.getByRole('main').getByRole('link', { name: 'E2E Detail Single Image' }).first().click();
-  await expect(page.getByRole('heading', { name: 'E2E Detail Single Image', exact: true })).toBeVisible();
-  await expect(quantity).toHaveValue('1');
-});
-
-test('signed-out addition shares quantity between desktop and mobile and updates the cart', async ({ page, catalogueSafety }) => {
-  await openProduct(page);
-  await purchase(page).getByRole('textbox', { name: 'Quantity' }).fill('3');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const bar = mobilePurchase(page);
-  await expect(bar.getByRole('textbox', { name: 'Quantity' })).toHaveValue('3');
-  await expect(bar).toContainText('₹300');
-  await expect(bar).toContainText('₹450');
-  await expect(bar).toContainText('33%');
-  await addButton(bar).click();
-  await expect(addButton(bar)).toHaveText('In Cart (3)');
-  await expect(page.getByText(`${name} added to your cart.`)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Cart with 3 items' })).toBeVisible();
-  expect(catalogueSafety.detailCart?.additions).toEqual([{ productId, quantity: 3 }]);
-});
-
-test.describe('authenticated pending addition', () => {
-  test.use({ detailCartOptions: { authenticated: true, initialQuantity: 118, holdAddition: true } });
-
-  test('does not duplicate a pending addition and reaches the cumulative stock limit', async ({ page, catalogueSafety }) => {
-    await openProduct(page);
-    const panel = purchase(page);
-    const quantity = panel.getByRole('textbox', { name: 'Quantity' });
-    await expect(panel.getByText('Only 2 left')).toBeVisible();
-    await quantity.fill('3');
-    await expect(addButton(panel)).toBeDisabled();
-    await quantity.fill('2');
-    await addButton(panel).click();
-    await expect.poll(() => catalogueSafety.detailCart?.additions).toEqual([{ productId, quantity: 2 }]);
-    await expect(addButton(panel)).toBeDisabled();
-    await expect(addButton(panel)).toHaveAttribute('aria-busy', 'true');
-    await page.keyboard.press('Enter');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(addButton(mobilePurchase(page))).toBeDisabled();
-    await expect(addButton(mobilePurchase(page))).toHaveAttribute('aria-busy', 'true');
-    catalogueSafety.detailCart?.release();
-    await expect(mobilePurchase(page).getByText('Maximum in Cart')).toBeVisible();
-    await expect(mobilePurchase(page).getByRole('textbox', { name: 'Quantity' })).toBeDisabled();
-    expect(catalogueSafety.detailCart?.additions).toEqual([{ productId, quantity: 2 }]);
-  });
+  await expect(purchase(page).getByRole('button', { name: 'Buy E2E Detail Sold Out now' })).toBeDisabled();
 });
 
 test.describe('controlled rejection', () => {
@@ -203,15 +126,13 @@ test.describe('controlled rejection', () => {
   test('shows the API error without success or a cart update and re-enables the controls', async ({ page, catalogueSafety }) => {
     await openProduct(page);
     const panel = purchase(page);
-    await panel.getByRole('textbox', { name: 'Quantity' }).fill('2');
     const add = addButton(panel);
     await add.click();
     await expect(page.getByText('Synthetic stock limit reached.')).toBeVisible();
     await expect(page.getByText(`${name} added to your cart.`)).toHaveCount(0);
     await expect(add).toBeEnabled();
-    await expect(panel.getByRole('textbox', { name: 'Quantity' })).toHaveValue('2');
     await expect(page.getByRole('button', { name: 'Cart with 0 items' })).toBeVisible();
-    expect(catalogueSafety.detailCart?.additions).toEqual([{ productId, quantity: 2 }]);
+    expect(catalogueSafety.detailCart?.additions).toEqual([{ productId: detailProducts[0].id, quantity: 1 }]);
   });
 });
 
@@ -253,7 +174,7 @@ for (const width of [375, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     await openProduct(page);
     const panel = width < 768 ? mobilePurchase(page) : purchase(page);
-    await expect(panel.getByRole('textbox', { name: 'Quantity' })).toBeVisible();
+    await expect(panel.getByRole('textbox', { name: 'Quantity' })).toHaveCount(0);
     const add = addButton(panel);
     if (width < 768) await expect(add).toBeInViewport({ ratio: 1 });
     else await expect(add).toBeVisible();

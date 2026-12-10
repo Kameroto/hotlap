@@ -1,7 +1,8 @@
+import { buildDirectQuote } from '../../../services/api/src/orders/direct-quote';
 import { isDeepStrictEqual } from 'node:util';
 import { registerBodySchema, recoveryRequestSchema, recoveryConfirmationSchema } from '../../../services/api/src/auth/auth-schemas';
 import { acceptanceOrder, acceptanceOrderId } from './acceptance-account';
-import { createOrderBodySchema, orderIdempotencyKeySchema } from '../../../services/api/src/orders/order-schemas';
+import { createOrderBodySchema, directQuoteBodySchema, orderIdempotencyKeySchema } from '../../../services/api/src/orders/order-schemas';
 import type { AuthenticationResponse, ServerCart } from '../../../apps/web/lib/api/types';
 import { addCartItemBodySchema, updateCartItemBodySchema } from '../../../services/api/src/cart/cart-schemas';
 import { detailProducts, missingDetailSlug, unavailableDetailSlug } from './catalogue-detail-data';
@@ -17,6 +18,7 @@ export type DetailCartOptions = {
   acceptanceInteraction?: 'sign-in' | 'coupon';
   acceptanceCheckout?: 'success' | 'uncertain' | 'conflict';
   acceptanceRecovery?: boolean;
+  directCheckout?: { failFirstQuote?: boolean; stockConflict?: 'preflight' | 'transaction'; holdQuantityChange?: boolean };
   initialQuantity?: number;
   rejectAddition?: boolean;
   holdAddition?: boolean;
@@ -85,6 +87,8 @@ export function identifyDetailMockRequest(
     if (product && method === 'PATCH' && headers['content-type']?.split(';')[0] === 'application/json') return 'update';
     if (product && method === 'DELETE') return 'remove';
   }
+  if (options.directCheckout && options.authenticated && options.cartRegression && method === 'POST' &&
+      browserOrigin && json && url.pathname === '/api/v1/orders/direct-quote') return 'direct-quote';
   if (options.acceptanceCheckout && options.authenticated && options.cartRegression) {
     if (method === 'POST' && browserOrigin && json && url.pathname === '/api/v1/orders') return 'checkout';
     if (method === 'GET' && url.pathname === `/api/v1/orders/${acceptanceOrder.orderNumber}`) return 'order-detail';
@@ -165,6 +169,9 @@ export function createDetailCart(options: DetailCartOptions = {}) {
   let couponApplied = false;
   let checkoutKey: string | undefined;
   let checkoutCompleted = false;
+  let directStock = 2;
+  let directQuoteReads = 0;
+  let directReplay: NonNullable<ReturnType<typeof createOrderBodySchema.parse>['directPurchase']> | undefined;
   for (const item of regression?.items ?? []) {
     if (!detailProducts.some(product => product.id === item.productId) ||
         !Number.isSafeInteger(item.quantity) || item.quantity < 1 ||
@@ -297,14 +304,66 @@ export function createDetailCart(options: DetailCartOptions = {}) {
     return { status: 200, body: snapshot() };
   }
 
+  function quote(body: unknown, read = true) {
+    const parsed = directQuoteBodySchema.safeParse(body);
+    if (!options.directCheckout || !parsed.success ||
+        ![detailProducts[0].id, detailProducts[2].id].includes(parsed.data.productId) ||
+        (parsed.data.couponCode && parsed.data.couponCode !== 'HOTLAP100')) return;
+
+    const { productId, couponCode } = parsed.data;
+    if (read) {
+      directQuoteReads += 1;
+      if (directQuoteReads === 1 && options.directCheckout.failFirstQuote) {
+        return rejection(503, 'QUOTE_UNAVAILABLE', 'Synthetic quote temporarily unavailable.');
+      }
+      if (directQuoteReads === 3 && options.directCheckout.stockConflict === 'preflight') directStock = 1;
+    }
+    const stockQuantity = productId === detailProducts[2].id ? 0 : directStock;
+    const quantity = Math.min(parsed.data.quantity, Math.max(1, stockQuantity));
+    const coupon = couponCode ? {
+      code: couponCode, isValid: quantity === 2, discountAmount: quantity === 2 ? 100 : 0,
+      message: quantity === 2 ? 'Coupon applied successfully.' : 'Add ₹2,500 more to use this coupon.',
+    } : null;
+    return { status: 200 as const, body: { ...buildDirectQuote(productId, 250_000 * quantity, quantity, coupon), stockQuantity } };
+  }
+
   function checkout(body: unknown, header: unknown) {
     const key = orderIdempotencyKeySchema.safeParse(header);
     const input = createOrderBodySchema.safeParse(body);
     if (!key.success || !input.success || !options.acceptanceCheckout || checkoutCompleted ||
-        !isDeepStrictEqual(input.data, {
-          addressId: null, deliveryAddress: syntheticCheckoutAddress,
-          shippingMethod: 'STANDARD', paymentMethod: 'CASH_ON_DELIVERY', notes: null,
-        }) || (checkoutKey && checkoutKey !== key.data)) return;
+        (checkoutKey && checkoutKey !== key.data)) return;
+
+    const { directPurchase, ...fields } = input.data;
+    if (!isDeepStrictEqual(fields, {
+      addressId: null, deliveryAddress: syntheticCheckoutAddress,
+      shippingMethod: 'STANDARD', paymentMethod: 'CASH_ON_DELIVERY', notes: null,
+    })) return;
+
+    if (options.directCheckout) {
+      if (!directPurchase || directPurchase.productId !== detailProducts[0].id || directPurchase.quantity !== 2) return;
+      if (directReplay) {
+        if (!isDeepStrictEqual(directPurchase, directReplay)) return;
+        checkoutCompleted = true;
+        return { key: key.data, status: 201, quantity: directPurchase.quantity, body: { order: acceptanceOrder } };
+      }
+      const { quoteToken, ...selection } = directPurchase;
+      const quoteResult = quote(selection, false);
+      if (!quoteResult || !('quoteToken' in quoteResult.body) || quoteToken !== quoteResult.body.quoteToken) return;
+      if (options.directCheckout.stockConflict === 'transaction') {
+        directStock = 0;
+        return { key: key.data, quantity: directPurchase.quantity,
+          ...rejection(409, 'INSUFFICIENT_STOCK', 'Synthetic stock changed during checkout.') };
+      }
+      directReplay = directPurchase;
+      checkoutKey = key.data;
+      directStock = 0;
+      if (options.acceptanceCheckout === 'uncertain') {
+        return { key: key.data, quantity: directPurchase.quantity, status: 0 as const, body: null };
+      }
+      checkoutCompleted = true;
+      return { key: key.data, status: 201, quantity: directPurchase.quantity, body: { order: acceptanceOrder } };
+    }
+    if (directPurchase) return;
     const firstAttempt = !checkoutKey;
     checkoutKey = key.data;
     if (options.acceptanceCheckout === 'conflict') {
@@ -323,7 +382,7 @@ export function createDetailCart(options: DetailCartOptions = {}) {
 
   return {
     authenticated: () => authenticated,
-    login, merge, coupon, checkout,
+    login, merge, coupon, checkout, quote,
     auth: () => authenticated && !expired ? { status: 200, body: signedIn } :
       rejection(401, 'REFRESH_TOKEN_REQUIRED', 'A valid refresh session is required.'),
     snapshot,
