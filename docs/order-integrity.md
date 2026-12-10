@@ -213,9 +213,30 @@ Verify dashboard and settlement discrepancies before initiating an external
 refund. Keep the worker running and Cashfree configured while draining
 existing payment work after closing online checkout to new purchases.
 
-For mocked verification, use the disposable database guard above, include
-`20261210150000_cashfree_payments` in the migrations and apply the runtime
-grants with synthetic roles `hotlap_213_runtime` and `hotlap_213_audit`.
+For mocked verification, use the disposable database guard above. Apply all
+migrations and the runtime and worker grants with synthetic roles
+`hotlap_213_runtime`, `hotlap_213_audit_export` and `hotlap_222_worker`.
 Run `services/api/tests/cashfree-payments.integration.ts` with the same
 Node and TSX invocation as the order integrity suite. It injects a mock
 transport into the Cashfree adapter and uses Fastify injection for the API.
+
+## Phase 6D notifications and reconciliation
+
+The order transaction queues a notification for confirmation, dispatch,
+delivery, cancellation and return decisions. Recording online capture queues
+a combined order and payment confirmation. Expiry or late capture sends its
+own update. Refund request and reconciled state notifications are deduplicated
+by refund and status. COD delivery includes collection in the existing order
+transaction. The notification points to the authenticated order page for
+tracking and current details. Email delivery retries never re-run checkout,
+fulfilment, capture or refund mutations.
+
+The worker records no new financial intent. A customer resume request saves a
+creation marker before making a provider call. The worker can recover an
+uncertain creation by looking up the existing Cashfree order ID and retrying
+with the same provider key while inventory is still reserved. The expiry
+sweep runs independently of Cashfree availability and releases stock/coupon
+holds within the local locking rules. A payment verified after release
+continues to require late-payment handling. Pending refunds remain allocated
+while provider outcomes are uncertain and use the original stable key.
+The existing operator payment review and reconcile actions remain available.

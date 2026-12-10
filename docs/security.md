@@ -38,8 +38,8 @@ and throttled requests. It signs nobody in. A new account remains inactive
 until the recipient sets a password via the single-use email link. Existing
 accounts are not overwritten. Public profile and signup parsers exclude role
 fields. IP and account budgets limit credential operations using database
-counters. Use the existing HTTPS mail relay to enable signup and recovery.
-Monitor pending signup expiry alongside recovery and rate-limit cleanup.
+counters. Use the HTTPS mail relay and Phase 6D worker to enable signup and recovery.
+The worker cleans up expired authentication material.
 
 Set `WEB_ORIGIN` to the exact HTTPS storefront origin. Unsafe requests with a
 different supplied Origin or cross-site fetch metadata without Origin are
@@ -553,3 +553,49 @@ financial data. Export transactional audits independently. Customer payment
 recovery requires order ownership. Refund authorization and manual
 reconciliation require an active ADMIN session with recent MFA. Operator
 payment reads are available to ADMIN and STAFF under the existing MFA policy.
+
+## Phase 6D worker and delivery
+
+Apply additive migration `20261211150000_background_jobs` as the migration
+owner, regenerate Prisma Client, and apply `prisma/ops/runtime-grants.sql`
+then `prisma/ops/worker-grants.sql` with a distinct, non-owner worker login.
+Configure `WORKER_DATABASE_URL` for the same primary database. Keep separate
+application, worker, migration and audit-export identities. Production
+requires the worker connection whenever email or Cashfree is configured.
+The worker has no administrator, catalogue editing or financial deletion
+grants. Its cleanup routine can remove eligible expired authentication rows.
+The application can enqueue jobs, read redacted failures, and invoke the
+bounded retry routine.
+
+Set `EMAIL_RELAY_URL` and `EMAIL_RELAY_TOKEN` for the general HTTPS provider.
+Its JSON contract is `{ recipient, subject, text, kind }`. Retain the
+legacy relay configuration for account-link-only delivery. The API and worker
+share a generated 32-byte base64url `EMAIL_OUTBOX_KEY` distinct from provider
+and authentication secrets. Email and account details never appear in job
+views or worker logs. The general relay must have a verified sender, correct
+domain authentication and an independently monitored delivery and bounce
+pipeline. Both relay contracts must persistently deduplicate and return
+success for repeated `Idempotency-Key` values. Verify that behaviour through
+the full retry window before production. Local job fencing provides
+at-least-once submission; the relay prevents duplicate accepted deliveries
+after a response or worker is lost. Messages link to the current order and
+may arrive in a different sequence from the underlying changes.
+
+Workers claim with PostgreSQL `SKIP LOCKED` and a 60-second lease. They finish
+the active task during shutdown and stop acquiring new work. Automatic
+retry starts at five seconds with exponential backoff and caps attempts at
+six. Recent-MFA STAFF and ADMIN can see redacted failures. Only ADMIN can
+requeue a failed, unexpired job, with at most three manual requeues. The
+retry and audit commit together. Expired authentication job ciphertext is
+erased. Pending order notifications expire after 30 days. Successful jobs
+retain metadata for deduplication. The worker independently removes expired
+reset rows, rate budgets, operator challenges and grants. Expired or revoked
+sessions are retained for seven days and unused unverified signups for 14
+days. Audits, purchases and payment/refund evidence have separate retention.
+
+For disposable verification use the private socket and identity checks in
+[order integrity](order-integrity.md), adding synthetic worker role
+`hotlap_222_worker` alongside the runtime and export roles. Run
+`background-jobs.integration.ts` and the affected payment and recovery
+cases with the guarded database variables. Use synthetic transports for
+both providers.

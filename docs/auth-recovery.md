@@ -4,7 +4,8 @@
 
 `POST /api/v1/auth/password-reset/request` accepts a normalized email and
 returns a generic 202 for eligible, unknown, inactive and throttled accounts.
-Account lookup and delivery happen after sending that response. The 15-minute
+Eligible rate-budget requests are queued before the response. Account lookup
+and delivery run in the worker, outside the public request. The 15-minute
 database budgets allow ten requests per IP, three per normalized address,
 and twenty confirmations per IP. Separate IP budgets protect registration
 and login. Production proxy and ingress configuration must preserve a trusted
@@ -12,7 +13,9 @@ client IP without allowing arbitrary forwarded headers.
 
 Recovery links carry 32 random bytes in the fragment, which browsers omit
 from HTTP requests and referrers. The database stores SHA-256 hashes only.
-The newest link expires after 30 minutes. Confirmation consumes the link,
+The newest link expires after 30 minutes. A recovery watermark prevents older
+queued requests from replacing it, including after successful reset or an
+operator role change. Confirmation consumes the link,
 updates the password and revokes all sessions for that account in one
 transaction. Refresh rotation uses an atomic compare-and-set. Protected and
 optional-auth routes check session ownership, expiry, revocation and active
@@ -28,21 +31,22 @@ email proof before activation. See [administrative and application security](sec
 
 Apply `20261202170000_add_password_recovery` before starting the updated API.
 It adds recovery and rate-limit tables and leaves users and sessions intact.
-Select an HTTPS storefront `WEB_ORIGIN` for production and configure
-`PASSWORD_RESET_RELAY_URL` and `PASSWORD_RESET_RELAY_TOKEN` together. The
-adapter makes a bounded HTTPS POST to that configured destination with a
-bearer secret and JSON `{ recipient, resetUrl }` and rejects redirects. Without
-a relay, requests retain the generic response and issue no tokens. Tests
-inject an in-memory delivery function.
+Select an HTTPS storefront `WEB_ORIGIN`. Phase 6D supports the general
+transactional relay and the existing `PASSWORD_RESET_RELAY_URL` and
+`PASSWORD_RESET_RELAY_TOKEN` contract. Both use a bounded HTTPS POST and
+reject redirects. The legacy request body remains `{ recipient, resetUrl }`
+and now includes a stable `Idempotency-Key` header. It sends account links.
+The general relay also sends order notifications.
 
-The relay needs a verified sender, deliverability monitoring and secure
-handling of reset links. Its logs and link tracking must omit link contents
-and preserve the fragment. In-process dispatch can lose an email if the API
-restarts after returning 202. Use relay-side queuing and retry monitoring and
-provide customer retry guidance. Schedule deletion of expired recovery and
-rate-limit rows by `expiresAt`. Verify throttling with the production proxy
-layout and rehearse coordinated migration and token cutover before launch.
-No live email was sent.
+The API commits encrypted intake before returning 202. The worker locks the
+customer, stores only the token hash in the recovery table, and commits the
+encrypted link job in the same transaction. It rechecks the current hash and
+expiry before sending. The API continues to return a generic response when
+mail is unconfigured. Configure a shared `EMAIL_OUTBOX_KEY` and restricted
+`WORKER_DATABASE_URL` before enabling mail. Drain outstanding account jobs
+or let them expire before rotating the outbox key. The relay must preserve
+the link fragment and exclude request bodies and links from tracking and
+logs. See [Phase 6D worker and delivery](security.md#phase-6d-worker-and-delivery).
 
 ## Step 209 verification
 
