@@ -31,6 +31,7 @@ type ProductGalleryProps = {
   productName: string;
   images: ProductImage[];
   badges?: ProductBadge[];
+  isSoldOut?: boolean;
 };
 
 const placeholderImage =
@@ -40,6 +41,7 @@ export default function ProductGallery({
   productName,
   images,
   badges = [],
+  isSoldOut = false,
 }: ProductGalleryProps) {
   const orderedImages =
     useMemo(
@@ -277,7 +279,7 @@ export default function ProductGallery({
   }
 
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", isSoldOut && "[&_img]:grayscale")}>
       <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-[#0c0f12] shadow-[0_30px_80px_rgba(0,0,0,0.35)]">
         <div className="pointer-events-none absolute inset-0 opacity-[0.18] hotlap-grid-background" />
 
@@ -314,10 +316,10 @@ export default function ProductGallery({
           />
         </button>
 
-        {badges.length >
-          0 && (
+        {(badges.length > 0 || isSoldOut) && (
           <div className="absolute top-4 left-4 z-10">
             <ProductBadges
+              isSoldOut={isSoldOut}
               badges={
                 badges
               }

@@ -163,6 +163,7 @@ export default async function ProductDetailsPage({
           <Container>
             <div className="relative grid items-start gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12 xl:gap-16">
               <ProductGallery
+                isSoldOut={!product.isInStock || product.stockQuantity <= 0}
                 productName={
                   product.name
                 }

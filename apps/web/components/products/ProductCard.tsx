@@ -39,6 +39,7 @@ import {
 import {
   cn,
 } from "@/lib/utils";
+import { useCartStore } from "@/store/cart-store";
 
 import type {
   Product,
@@ -236,6 +237,11 @@ function getDisplaySpecifications(
 export default function ProductCard({
   product,
 }: ProductCardProps) {
+  const cartItem = useCartStore((state) => state.cart?.items.find((item) => item.product.id === product.id));
+  const stockQuantity = !product.isInStock || (cartItem && !cartItem.isPurchasable)
+    ? 0
+    : Math.min(product.stockQuantity, cartItem?.product.stockQuantity ?? product.stockQuantity);
+
   const {
     isSaved:
       productIsInWishlist,
@@ -272,6 +278,7 @@ export default function ProductCard({
           className="block transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.025]"
         >
           <ProductImage
+            isSoldOut={stockQuantity <= 0}
             src={
               primaryImage?.url
             }
@@ -446,7 +453,7 @@ export default function ProductCard({
                   product.id
                 }
                 stockQuantity={
-                  product.stockQuantity
+                  stockQuantity
                 }
                 lowStockThreshold={
                   product.lowStockThreshold
@@ -455,6 +462,7 @@ export default function ProductCard({
             </div>
 
             <AddToCartButton
+              showQuantityControls
               productId={
                 product.id
               }
@@ -462,7 +470,7 @@ export default function ProductCard({
                 product.name
               }
               stockQuantity={
-                product.stockQuantity
+                stockQuantity
               }
               className="mt-5 w-full"
             />

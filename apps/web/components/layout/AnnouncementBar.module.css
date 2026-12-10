@@ -1,0 +1,88 @@
+.viewport {
+  container-type: inline-size;
+  min-height: var(--hotlap-announcement-height);
+  overflow: clip;
+}
+
+.track {
+  display: flex;
+  width: max-content;
+  flex: none;
+  animation: marquee 20s linear infinite;
+}
+
+.group {
+  display: flex;
+  min-width: 100cqw;
+  flex: none;
+  align-items: center;
+  justify-content: space-around;
+  gap: 1.5rem;
+  padding-inline: 0.75rem;
+}
+
+.message {
+  white-space: nowrap;
+}
+
+.viewport:hover .track {
+  animation-play-state: paused;
+}
+
+.viewport:is([data-paused="true"], :focus-visible) .track {
+  width: 100%;
+  animation: none;
+}
+
+.viewport:is([data-paused="true"], :focus-visible) .group {
+  width: 100%;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+  row-gap: 0.125rem;
+  padding-inline: 0;
+}
+
+.viewport:is([data-paused="true"], :focus-visible) .group[aria-hidden="true"] {
+  display: none;
+}
+
+.viewport:is([data-paused="true"], :focus-visible) .message {
+  max-width: 100%;
+  white-space: normal;
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (width < 40rem) {
+  .viewport {
+    min-height: 3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    width: 100%;
+    animation: none;
+  }
+
+  .group {
+    width: 100%;
+    flex-wrap: wrap;
+    column-gap: 1rem;
+    row-gap: 0.125rem;
+    padding-inline: 0;
+  }
+
+  .group[aria-hidden="true"] {
+    display: none;
+  }
+
+  .message {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

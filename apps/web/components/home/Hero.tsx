@@ -5,13 +5,35 @@ import {
 } from "lucide-react";
 
 import Container from "@/components/layout/Container";
+import { getAllProducts } from "@/lib/products";
 
+import HeroCarousel, { type HeroSlide } from "./HeroCarousel";
 import HeroContent from "./HeroContent";
 import HeroImage from "./HeroImage";
 
-export default function Hero() {
+export default async function Hero() {
+  const catalogue = await getAllProducts({ inStock: true, sort: "featured", pageSize: 5 })
+    .catch(() => null);
+  const slides = (catalogue?.products ?? [])
+    .filter((product) => product.isInStock && product.stockQuantity > 0)
+    .map((product): HeroSlide => {
+      const image = product.images.find((entry) => entry.isPrimary) ?? product.images[0];
+      return {
+        id: product.id,
+        name: product.name,
+        slug: product.slug,
+        category: product.category.name,
+        price: product.price,
+        compareAtPrice: product.compareAtPrice ?? undefined,
+        image: {
+          src: image?.url || "/products/product-placeholder.svg",
+          alt: image?.alt || product.name,
+        },
+      };
+    });
+
   return (
-    <section className="relative overflow-hidden border-b border-white/8 bg-[#080a0c]">
+    <section aria-label="Storefront hero" className="relative overflow-hidden border-b border-white/8 bg-[#080a0c]">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -24,11 +46,14 @@ export default function Hero() {
       </div>
 
       <Container>
-        <div className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] items-center gap-7 py-10 sm:gap-12 sm:py-16 lg:min-h-[calc(100svh_-_var(--hotlap-announcement-height)_-_var(--hotlap-navbar-height))] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:gap-10 lg:py-16 xl:gap-14 2xl:gap-20">
-          <HeroContent />
-
-          <HeroImage />
-        </div>
+        {slides.length > 0 ? (
+          <HeroCarousel slides={slides} />
+        ) : (
+          <div className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] items-center gap-7 py-10 sm:gap-12 sm:py-16 lg:min-h-[calc(100svh_-_var(--hotlap-announcement-height)_-_var(--hotlap-navbar-height))] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:gap-10 lg:py-16 xl:gap-14 2xl:gap-20">
+            <HeroContent />
+            <HeroImage />
+          </div>
+        )}
       </Container>
 
       <div className="relative border-t border-white/8 bg-[#0b0e11]/88">

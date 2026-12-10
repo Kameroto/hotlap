@@ -13,6 +13,7 @@ type ProductImageProps = {
   src?: string;
   alt: string;
   badges?: ProductBadge[];
+  isSoldOut?: boolean;
   variant?:
     | "default"
     | "thumbnail";
@@ -24,6 +25,7 @@ export default function ProductImage({
   src,
   alt,
   badges = [],
+  isSoldOut = false,
   variant = "default",
 }: ProductImageProps) {
   const [imageSource, setImageSource] = useState(
@@ -50,6 +52,7 @@ export default function ProductImage({
         }
         className={cn(
           "object-contain transition-transform duration-300 group-hover:scale-105",
+          isSoldOut && "grayscale",
           variant === "thumbnail"
             ? "p-2"
             : "p-6",
@@ -57,9 +60,9 @@ export default function ProductImage({
         onError={() => setImageSource(placeholderImage)}
       />
 
-      {badges.length > 0 && (
+      {(badges.length > 0 || isSoldOut) && (
         <div className="absolute top-4 left-4 z-10">
-          <ProductBadges badges={badges} />
+          <ProductBadges badges={badges} isSoldOut={isSoldOut} />
         </div>
       )}
     </div>

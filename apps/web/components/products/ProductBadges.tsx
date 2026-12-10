@@ -3,6 +3,7 @@ import type { ProductBadge } from "@/types/product";
 
 type ProductBadgesProps = {
   badges: ProductBadge[];
+  isSoldOut?: boolean;
 };
 
 const badgeLabels: Record<ProductBadge, string> = {
@@ -21,7 +22,12 @@ const badgeStyles: Record<ProductBadge, string> = {
 
 export default function ProductBadges({
   badges,
+  isSoldOut = false,
 }: ProductBadgesProps) {
+  if (isSoldOut) {
+    return <Badge variant="outline" className="border-white/40 bg-neutral-950 text-white">Sold Out</Badge>;
+  }
+
   if (badges.length === 0) {
     return null;
   }

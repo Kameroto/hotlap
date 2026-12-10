@@ -3,6 +3,8 @@
 import {
   Check,
   LoaderCircle,
+  Minus,
+  Plus,
   ShoppingCart,
 } from "lucide-react";
 
@@ -26,6 +28,7 @@ import {
 import {
   ApiClientError,
 } from "@/lib/api/client";
+import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 
 import {
   getProductPurchaseState,
@@ -42,6 +45,7 @@ type AddToCartButtonProps = {
   stockQuantity: number;
   className?: string;
   quantity?: number | null;
+  showQuantityControls?: boolean;
   size?:
     | "default"
     | "sm"
@@ -53,6 +57,7 @@ export default function AddToCartButton({
   productName,
   stockQuantity,
   quantity = 1,
+  showQuantityControls = false,
   className,
   size = "default",
 }: AddToCartButtonProps) {
@@ -88,13 +93,8 @@ export default function AddToCartButton({
         state.isReconciling,
     );
 
-  const productIsPending =
-    useCartStore(
-      (state) =>
-        state.pendingProductIds.includes(
-          productId,
-        ),
-    );
+  const pendingProductIds = useCartStore((state) => state.pendingProductIds);
+  const productIsPending = pendingProductIds.includes(productId);
 
   const loadStatus =
     useCartStore(
@@ -124,6 +124,45 @@ export default function AddToCartButton({
   const isInCart =
     Boolean(cartItem);
 
+  const cartIsBusy =
+    !hasHydrated || isLoading || isReconciling || loadStatus !== "loaded" ||
+    productIsPending || actionIsPending || (showQuantityControls && pendingProductIds.length > 0);
+  const updateLimit = getCartUpdateLimit(Math.min(stockQuantity, cartItem?.product.stockQuantity ?? stockQuantity));
+
+  async function recoverCardMutation(error: unknown, fallback: string) {
+    toast.error(error instanceof ApiClientError ? error.message : fallback);
+    try {
+      await useCartStore.getState().refreshCart();
+    } catch {
+      // The shared cart exposes its existing load-error and retry state.
+    }
+  }
+
+  async function changeCardQuantity(direction: -1 | 1) {
+    const state = useCartStore.getState();
+    const item = state.cart?.items.find((entry) => entry.product.id === productId);
+    if (actionIsInFlight.current || !state.hasHydrated || state.loadStatus !== "loaded" ||
+        state.isLoading || state.isReconciling || state.pendingProductIds.length > 0 ||
+        !item?.isPurchasable || stockQuantity <= 0) return;
+
+    const limit = getCartUpdateLimit(Math.min(stockQuantity, item.product.stockQuantity));
+    if (direction === 1 && item.quantity >= limit) return;
+    if (direction === -1 && item.quantity > 1 &&
+        Math.min(item.quantity - 1, MAX_CART_UPDATE_QUANTITY) > limit) return;
+
+    actionIsInFlight.current = true;
+    setActionIsPending(true);
+    try {
+      if (direction === -1) await state.decreaseQuantity(productId, item.quantity);
+      else await state.increaseQuantity(productId, item.quantity);
+    } catch (error) {
+      await recoverCardMutation(error, "Unable to update this cart quantity.");
+    } finally {
+      actionIsInFlight.current = false;
+      setActionIsPending(false);
+    }
+  }
+
   async function handleAddToCart() {
     if (
       actionIsInFlight.current
@@ -142,7 +181,8 @@ export default function AddToCartButton({
         "loaded" ||
       currentCartState.pendingProductIds.includes(
         productId,
-      )
+      ) ||
+      (showQuantityControls && currentCartState.pendingProductIds.length > 0)
     ) {
       return;
     }
@@ -215,6 +255,11 @@ export default function AddToCartButton({
         },
       );
     } catch (error) {
+      if (showQuantityControls) {
+        await recoverCardMutation(error, "Unable to add this product to your cart.");
+        return;
+      }
+
       const message =
         error instanceof
         ApiClientError
@@ -231,17 +276,47 @@ export default function AddToCartButton({
     }
   }
 
+  if (showQuantityControls && cartItem && stockQuantity > 0 && cartItem.isPurchasable) {
+    const canDecrease = cartItem.quantity === 1 ||
+      Math.min(cartItem.quantity - 1, MAX_CART_UPDATE_QUANTITY) <= updateLimit;
+
+    return (
+      <div
+        role="group"
+        aria-label={`Cart quantity controls for ${productName}`}
+        aria-busy={actionIsPending || productIsPending}
+        className={`grid h-10 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] gap-1 rounded-lg border border-primary/45 bg-primary/10 ${className ?? ""}`}
+      >
+        <Button type="button" size="icon" className="-m-px"
+          aria-label={`Decrease ${productName} quantity`}
+          disabled={!canDecrease}
+          aria-disabled={cartIsBusy || !canDecrease}
+          onClick={() => void changeCardQuantity(-1)}>
+          <Minus aria-hidden="true" />
+        </Button>
+        <output
+          aria-label={`${productName} quantity ${cartItem.quantity}`}
+          className="self-center text-center text-sm font-bold text-primary tabular-nums"
+        >
+          {cartItem.quantity}
+        </output>
+        <Button type="button" size="icon" className="-m-px"
+          aria-label={`Increase ${productName} quantity`}
+          disabled={cartItem.quantity >= updateLimit}
+          aria-disabled={cartIsBusy || cartItem.quantity >= updateLimit}
+          onClick={() => void changeCardQuantity(1)}>
+          <Plus aria-hidden="true" />
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <Button
       type="button"
       size={size}
       disabled={
-        !hasHydrated ||
-        isLoading ||
-        isReconciling ||
-        loadStatus !== "loaded" ||
-        productIsPending ||
-        actionIsPending ||
+        cartIsBusy ||
         !purchaseState.canAddToCart ||
         quantity === null || !Number.isInteger(quantity) || quantity < 1 ||
         quantity > getMaximumProductAddition(stockQuantity, purchaseState.cartQuantity)
