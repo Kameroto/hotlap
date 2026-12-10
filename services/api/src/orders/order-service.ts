@@ -8,6 +8,7 @@ import {
   ProductStatus,
   Prisma,
   ShippingMethod,
+  type UserRole,
 } from "../generated/prisma/client.js";
 
 import {
@@ -16,6 +17,7 @@ import {
 
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
+import { customerOperations, operatorOperations, operationsRelations, orderNotFound } from "./order-operations.js";
 import { hashOrderRequest, resolveOrderReplay } from "./order-request.js";
 
 import type {
@@ -1173,56 +1175,24 @@ export async function getOrders(
   };
 }
 
-export async function getOrderDetails({
-  userId,
-  orderId,
-}: {
-  userId: string;
-  orderId: string;
-}) {
-  const order =
-    await prisma.order.findFirst({
-      where: {
-        userId,
+const operationalDetails = {
+  items: { include: { product: { include: { images: true } } } },
+  coupon: true,
+  ...operationsRelations,
+} as const satisfies Prisma.OrderInclude;
 
-        OR: [
-          {
-            id:
-              orderId,
-          },
-          {
-            orderNumber:
-              orderId,
-          },
-        ],
-      },
+export async function getOrderDetails({ userId, orderId }: { userId: string; orderId: string }) {
+  const order = await prisma.$transaction(tx => tx.order.findFirst({
+    where: { userId, OR: [{ id: orderId }, { orderNumber: orderId }] },
+    include: operationalDetails,
+  }), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  if (!order) throw orderNotFound();
+  return { order: { ...toOrderDetails(order), ...customerOperations(order) } };
+}
 
-      include: {
-        items: {
-          include: {
-            product: {
-              include: {
-                images: true,
-              },
-            },
-          },
-        },
-
-        coupon: true,
-      },
-    });
-
-  if (!order) {
-    throw new ApiError({
-      statusCode: 404,
-      code: "ORDER_NOT_FOUND",
-      message:
-        "The requested order was not found.",
-    });
-  }
-
-  return {
-    order:
-      toOrderDetails(order),
-  };
+export async function getOperatorOrderDetails(orderId: string, role: UserRole) {
+  const order = await prisma.$transaction(tx => tx.order.findUnique({ where: { id: orderId }, include: operationalDetails }),
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  if (!order) throw orderNotFound();
+  return { order: { ...toOrderDetails(order), ...operatorOperations(order, role) } };
 }

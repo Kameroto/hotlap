@@ -1,3 +1,7 @@
+import { audit } from "../admin/security.js";
+import { prisma } from "../lib/prisma.js";
+import { customerRequest, orderResource, parseOrderOperation } from "../orders/order-operation-schemas.js";
+import { knownOperationError, requestOrderSupport } from "../orders/order-operations.js";
 import type {
   FastifyPluginAsync,
 } from "fastify";
@@ -69,6 +73,21 @@ export const orderRoutes: FastifyPluginAsync =
         });
       },
     );
+
+    app.post("/orders/:orderId/requests", async (request, reply) => {
+      const { orderId } = parseOrderOperation(orderResource, request.params);
+      const input = parseOrderOperation(customerRequest, request.body);
+      try {
+        const submitted = await prisma.$transaction(async tx => {
+          const record = await requestOrderSupport(tx, orderId, request.user.sub, input);
+          await audit(request, "order.request.create", `order:${orderId}/request:${record.id}`, "SUCCEEDED", tx);
+          return record;
+        });
+        return reply.code(201).send(submitted);
+      } catch (error) {
+        throw knownOperationError(error);
+      }
+    });
 
     app.post<{
       Body: CreateOrderBody;

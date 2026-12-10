@@ -29,11 +29,25 @@ enum OrderStatus {
   PENDING
   CONFIRMED
   PROCESSING
+  PACKED
   SHIPPED
   OUT_FOR_DELIVERY
   DELIVERED
   CANCELLED
   REFUNDED
+}
+
+enum OrderSupportKind {
+  CANCELLATION
+  RETURN
+}
+
+enum OrderSupportStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  INSPECTED
+  RESOLVED
 }
 
 enum PaymentStatus {
@@ -205,6 +219,7 @@ model Product {
   wishlistItems WishlistItem[]
   cartItems     CartItem[]
   inventoryAdjustments InventoryAdjustment[]
+  orderStockRestorations OrderStockRestoration[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -374,15 +389,20 @@ model Order {
   notes       String?
   placedAt    DateTime @default(now())
   confirmedAt DateTime?
+  packedAt    DateTime?
   shippedAt   DateTime?
   deliveredAt DateTime?
   cancelledAt DateTime?
+  codCollectionReference String? @db.VarChar(120)
+  cancellationNote String? @db.VarChar(500)
 
   user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   address Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
   coupon  Coupon?  @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items   OrderItem[]
   request OrderRequest?
+  shipment Shipment?
+  supportRequests OrderSupportRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -421,12 +441,77 @@ model OrderItem {
 
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  returnLines OrderReturnLine[]
+  stockRestoration OrderStockRestoration?
 
   createdAt DateTime @default(now())
 
   @@index([orderId])
   @@index([productId])
   @@map("order_items")
+}
+
+model Shipment {
+  orderId           String @id
+  carrier           String @db.VarChar(80)
+  trackingReference String @db.VarChar(120)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  order             Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("shipments")
+}
+
+model OrderSupportRequest {
+  id             String @id @default(uuid())
+  orderId        String
+  requesterId    String
+  kind           OrderSupportKind
+  status         OrderSupportStatus @default(REQUESTED)
+  reason         String @db.VarChar(500)
+  decisionNote   String? @db.VarChar(500)
+  inspectionNote String? @db.VarChar(500)
+  resolutionNote String? @db.VarChar(500)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  order          Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  lines          OrderReturnLine[]
+
+  @@unique([orderId, kind])
+  @@index([status, orderId])
+  @@map("order_support_requests")
+}
+
+model OrderReturnLine {
+  requestId        String
+  orderItemId      String
+  quantity         Int
+  acceptedQuantity Int?
+  restockQuantity  Int?
+  request          OrderSupportRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  orderItem        OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@id([requestId, orderItemId])
+  @@index([orderItemId])
+  @@map("order_return_lines")
+}
+
+model OrderStockRestoration {
+  orderItemId   String @id
+  productId     String
+  kind          OrderSupportKind
+  quantity      Int
+  previous      Int
+  resulting     Int
+  actor         String
+  correlationId String
+  createdAt      DateTime @default(now())
+  orderItem     OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  product       Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt])
+  @@index([correlationId])
+  @@map("order_stock_restorations")
 }
 
 model AdminAudit {

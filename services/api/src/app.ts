@@ -315,14 +315,6 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     },
   );
 
-  await app.register(
-    orderRoutes,
-    {
-      prefix:
-        "/api/v1",
-    },
-  );
-
   app.setNotFoundHandler(
     async (
       request,
@@ -411,6 +403,7 @@ export async function buildApp(authOptions: AuthRouteOptions = {}) {
     },
   );
 
+  await app.register(orderRoutes, { prefix: "/api/v1" });
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   return app;
 }

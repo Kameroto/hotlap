@@ -6,10 +6,11 @@ import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../utils/api-error.js";
 
 type AuditAction = Permission | "operator.mfa.verify" | "operator.mfa.enroll" |
-  "operator.mfa.replace" | "operator.mfa.recover" | "operator.mfa.status";
+  "operator.mfa.replace" | "operator.mfa.recover" | "operator.mfa.status" | "order.request.create";
 export type Permission = "database.read" | "operator.change" | "catalogue.read" |
   "catalogue.product.create" | "catalogue.product.update" | "catalogue.product.status" |
-  "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust";
+  "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust" |
+  "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
 const permissions: Record<Permission, readonly UserRole[]> = {
   "database.read": ["ADMIN", "STAFF"],
   "operator.change": ["ADMIN"],
@@ -20,6 +21,12 @@ const permissions: Record<Permission, readonly UserRole[]> = {
   "catalogue.category.create": ["ADMIN"],
   "catalogue.category.update": ["ADMIN"],
   "inventory.adjust": ["ADMIN", "STAFF"],
+  "order.read": ["ADMIN", "STAFF"],
+  "order.fulfill": ["ADMIN", "STAFF"],
+  "order.cancel": ["ADMIN"],
+  "order.review": ["ADMIN"],
+  "order.inspect": ["ADMIN", "STAFF"],
+  "order.resolve": ["ADMIN"],
 };
 
 export function may(role: UserRole, action: Permission): boolean {

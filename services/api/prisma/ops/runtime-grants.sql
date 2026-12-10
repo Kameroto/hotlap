@@ -17,7 +17,8 @@ GRANT SELECT ON TABLE public.categories, public.products, public.product_images,
     public.coupons, public.users, public.sessions, public.addresses, public.wishlist_items,
     public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
     public.password_resets, public.auth_rate_limits, public.operator_credentials,
-    public.operator_challenges, public.operator_mfa_grants, public.inventory_adjustments TO :"runtime_role";
+    public.operator_challenges, public.operator_mfa_grants, public.inventory_adjustments, public.shipments,
+    public.order_support_requests, public.order_return_lines TO :"runtime_role";
 
 GRANT INSERT ON TABLE public.users, public.sessions, public.addresses, public.wishlist_items,
     public.carts, public.cart_items, public.orders, public.order_items, public.order_requests,
@@ -41,6 +42,16 @@ GRANT UPDATE ("firstName", "lastName", phone, "passwordHash", "emailVerifiedAt",
 GRANT UPDATE ("tokenHash", "expiresAt", "revokedAt", "userAgent", "ipAddress", "updatedAt", "operatorMfaAt")
     ON TABLE public.sessions TO :"runtime_role";
 GRANT UPDATE ("orderId") ON TABLE public.order_requests TO :"runtime_role";
+GRANT UPDATE (status, "paymentStatus", "confirmedAt", "packedAt", "shippedAt", "deliveredAt", "cancelledAt",
+    "codCollectionReference", "cancellationNote", "updatedAt") ON TABLE public.orders TO :"runtime_role";
+GRANT INSERT ("orderId", carrier, "trackingReference", "createdAt", "updatedAt"),
+    UPDATE (carrier, "trackingReference", "updatedAt") ON TABLE public.shipments TO :"runtime_role";
+GRANT INSERT (id, "orderId", "requesterId", kind, reason, "createdAt", "updatedAt"),
+    UPDATE (status, "decisionNote", "inspectionNote", "resolutionNote", "updatedAt")
+    ON TABLE public.order_support_requests TO :"runtime_role";
+GRANT INSERT ("requestId", "orderItemId", quantity), UPDATE ("acceptedQuantity", "restockQuantity")
+    ON TABLE public.order_return_lines TO :"runtime_role";
+GRANT INSERT ON TABLE public.order_stock_restorations TO :"runtime_role";
 
 GRANT UPDATE ON TABLE public.addresses, public.wishlist_items, public.carts, public.cart_items,
     public.password_resets, public.auth_rate_limits TO :"runtime_role";
@@ -51,6 +62,6 @@ GRANT UPDATE (counter) ON TABLE public.operator_credentials TO :"runtime_role";
 GRANT DELETE ON TABLE public.operator_credentials, public.operator_challenges,
     public.operator_mfa_grants TO :"runtime_role";
 
-GRANT SELECT ON TABLE public.admin_audit, public.inventory_adjustments TO :"audit_export_role";
+GRANT SELECT ON TABLE public.admin_audit, public.inventory_adjustments, public.order_stock_restorations TO :"audit_export_role";
 
 COMMIT;
