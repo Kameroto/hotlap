@@ -19,6 +19,7 @@ export function hashOrderRequest(request: CreateOrderBody): string {
     request.shippingMethod,
     request.paymentMethod,
     request.notes ?? null,
+    ...(direct?.quoteToken ? [direct.couponCode ?? null, direct.quoteToken] : []),
   ])).digest("hex");
 }
 

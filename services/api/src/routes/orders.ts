@@ -13,6 +13,7 @@ import {
 
 import {
   createOrderBodySchema,
+  directQuoteBodySchema,
   orderIdParamsSchema,
   orderIdempotencyKeySchema,
   type CreateOrderBody,
@@ -21,6 +22,7 @@ import {
 
 import {
   createOrder,
+  getDirectCheckoutQuote,
   getOrderDetails,
   getOrders,
 } from "../orders/order-service.js";
@@ -88,6 +90,19 @@ export const orderRoutes: FastifyPluginAsync<PaymentOptions> =
       } catch (error) {
         throw knownOperationError(error);
       }
+    });
+
+    app.post("/orders/direct-quote", async (request, reply) => {
+      const parsed = directQuoteBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new ApiError({
+          statusCode: 400,
+          code: "INVALID_DIRECT_QUOTE",
+          message: "The direct checkout details are invalid.",
+        });
+      }
+      reply.header("Cache-Control", "no-store");
+      return getDirectCheckoutQuote(parsed.data);
     });
 
     app.post<{

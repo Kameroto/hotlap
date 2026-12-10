@@ -8,7 +8,6 @@ import {
   PaymentStatus,
   ProductStatus,
   Prisma,
-  ShippingMethod,
   type UserRole,
 } from "../generated/prisma/client.js";
 
@@ -17,23 +16,19 @@ import {
 } from "../cart/cart-service.js";
 
 import { prisma } from "../lib/prisma.js";
-import { amountMinor, rupees } from "../payments/money.js";
+import { amountMinor, MAX_AMOUNT_MINOR, rupees } from "../payments/money.js";
 import { paymentSummary } from "../payments/payment-summary.js";
 import type { PaymentGateway } from "../payments/gateway.js";
 import { ApiError } from "../utils/api-error.js";
 import { customerOperations, operatorOperations, operationsRelations, orderNotFound } from "./order-operations.js";
+import { buildDirectQuote, getDirectSubtotalMinor, getShippingCostMinor } from "./direct-quote.js";
 import { hashOrderRequest, resolveOrderReplay } from "./order-request.js";
 
 import type {
   CreateOrderBody,
   DeliveryAddress,
+  DirectQuoteBody,
 } from "./order-schemas.js";
-
-const FREE_STANDARD_SHIPPING_THRESHOLD =
-  5000;
-
-const STANDARD_SHIPPING_COST = 199;
-const EXPRESS_SHIPPING_COST = 499;
 
 type StoredDeliveryAddress = {
   recipientName: string;
@@ -76,23 +71,6 @@ function hasPrismaErrorCode(error: unknown, code: string): boolean {
     "code" in error &&
     error.code === code
   );
-}
-
-function getShippingCostMinor(
-  shippingMethod: ShippingMethod,
-  subtotal: number,
-): number {
-  if (
-    shippingMethod ===
-    ShippingMethod.EXPRESS
-  ) {
-    return EXPRESS_SHIPPING_COST * 100;
-  }
-
-  return subtotal >=
-    FREE_STANDARD_SHIPPING_THRESHOLD * 100
-    ? 0
-    : STANDARD_SHIPPING_COST * 100;
 }
 
 function normalizeDeliveryAddress(
@@ -505,9 +483,6 @@ export async function createOrder({
   correlationId?: string;
 }) {
   const online = information.paymentMethod === "ONLINE";
-  if (online && !gateway) throw new ApiError({
-    statusCode: 409, code: "ONLINE_PAYMENT_UNAVAILABLE", message: "Online checkout is unavailable.",
-  });
   const user =
     await prisma.user.findUnique({
       where: {
@@ -534,6 +509,9 @@ export async function createOrder({
 
   let orderId = await readReplay();
   if (!orderId) {
+    if (online && !gateway) throw new ApiError({
+      statusCode: 409, code: "ONLINE_PAYMENT_UNAVAILABLE", message: "Online checkout is unavailable.",
+    });
     try {
       orderId = await prisma.$transaction(async (transaction) => {
         // Claim before reading or changing inventory, coupons, or the cart.
@@ -597,6 +575,117 @@ export async function createOrder({
 type OrderCustomer = { id: string; email: string };
 type ResolvedOrderAddress = Awaited<ReturnType<typeof getDeliveryAddress>>;
 
+async function consumeOrderCoupon(
+  transaction: Prisma.TransactionClient,
+  coupon: { id: string; usageLimit: number | null },
+  subtotal: string,
+  couponEvaluatedAt: Date,
+  errorCode: "CART_COUPON_INVALID" | "DIRECT_COUPON_INVALID",
+) {
+  const couponUsageUpdate =
+    await transaction.coupon.updateMany({
+      where: {
+        id: coupon.id,
+        isActive: true,
+        minimumSubtotal: {
+          lte: subtotal,
+        },
+        ...(coupon.usageLimit ===
+        null
+          ? {}
+          : {
+              usageCount: {
+                lt:
+                  coupon.usageLimit,
+              },
+            }),
+        AND: [
+          {
+            OR: [
+              {
+                startsAt:
+                  null,
+              },
+              {
+                startsAt: {
+                  lte:
+                    couponEvaluatedAt,
+                },
+              },
+            ],
+          },
+          {
+            OR: [
+              {
+                expiresAt:
+                  null,
+              },
+              {
+                expiresAt: {
+                  gte:
+                    couponEvaluatedAt,
+                },
+              },
+            ],
+          },
+        ],
+      },
+
+      data: {
+        usageCount: {
+          increment: 1,
+        },
+      },
+    });
+
+  if (
+    couponUsageUpdate.count !==
+    1
+  ) {
+    throw new ApiError({
+      statusCode: 409,
+      code:
+        errorCode,
+      message:
+        "The applied coupon is no longer valid. Review checkout before placing your order.",
+    });
+  }
+}
+
+async function getDirectProduct(
+  database: Pick<Prisma.TransactionClient, "product">,
+  productId: string,
+) {
+  const product = await database.product.findUnique({ where: { id: productId } });
+  if (!product || product.status !== ProductStatus.ACTIVE) {
+    throw new ApiError({
+      statusCode: 409,
+      code: "PRODUCT_UNAVAILABLE",
+      message: "The selected product is no longer available.",
+    });
+  }
+  return product;
+}
+
+async function priceDirectPurchase(
+  database: Pick<Prisma.TransactionClient, "coupon">,
+  product: { id: string; price: Prisma.Decimal },
+  { quantity, couponCode }: DirectQuoteBody,
+  evaluatedAt: Date,
+) {
+  const unitMinor = amountMinor(product.price.toFixed(2));
+  const subtotalMinor = getDirectSubtotalMinor(unitMinor, quantity);
+  const coupon = await evaluateCoupon(couponCode ?? null, subtotalMinor / 100, database, evaluatedAt);
+  return buildDirectQuote(product.id, subtotalMinor, quantity, coupon);
+}
+
+export async function getDirectCheckoutQuote(input: DirectQuoteBody) {
+  const product = await getDirectProduct(prisma, input.productId);
+  const quantity = Math.min(input.quantity, Math.max(1, product.stockQuantity));
+  const quote = await priceDirectPurchase(prisma, product, { ...input, quantity }, new Date());
+  return { ...quote, stockQuantity: product.stockQuantity };
+}
+
 async function createDirectOrder(
   transaction: Prisma.TransactionClient,
   { id: userId, email }: OrderCustomer,
@@ -604,47 +693,41 @@ async function createDirectOrder(
   directPurchase: NonNullable<CreateOrderBody["directPurchase"]>,
   resolvedAddress: ResolvedOrderAddress,
 ) {
-  const product =
-    await transaction.product.findUnique({
-      where: {
-        id:
-          directPurchase.productId,
-      },
-    });
+  const product = await getDirectProduct(transaction, directPurchase.productId);
 
-  if (
-    !product ||
-    product.status !==
-      ProductStatus.ACTIVE
-  ) {
+  if (product.stockQuantity < directPurchase.quantity) {
     throw new ApiError({
       statusCode: 409,
-      code:
-        "PRODUCT_UNAVAILABLE",
-      message:
-        "The selected product is no longer available.",
+      code: "INSUFFICIENT_STOCK",
+      message: `Only ${product.stockQuantity} units of ${product.name} are currently available.`,
     });
   }
 
-  if (
-    product.stockQuantity <
-    directPurchase.quantity
-  ) {
+  const evaluatedAt = new Date();
+  const quote = await priceDirectPurchase(transaction, product, directPurchase, evaluatedAt);
+  if (directPurchase.couponCode && !quote.coupon?.isValid) {
     throw new ApiError({
-      statusCode: 409,
-      code:
-        "INSUFFICIENT_STOCK",
-      message:
-        `${product.name} is currently unavailable.`,
+      statusCode: 409, code: "DIRECT_COUPON_INVALID",
+      message: quote.coupon?.message ?? "This coupon is no longer valid.",
+    });
+  }
+  if (directPurchase.quoteToken && directPurchase.quoteToken !== quote.quoteToken) {
+    throw new ApiError({
+      statusCode: 409, code: "DIRECT_QUOTE_CHANGED",
+      message: "Checkout pricing changed. Review the updated order summary and try again.",
     });
   }
 
-  const subtotalMinor = amountMinor(product.price.toFixed(2)) * directPurchase.quantity;
-  const shippingMinor = getShippingCostMinor(information.shippingMethod, subtotalMinor);
-  const subtotal = rupees(subtotalMinor);
-  const shippingCost = rupees(shippingMinor);
-  const total = rupees(subtotalMinor + shippingMinor);
-  const taxAmount = 0;
+  const coupon = directPurchase.couponCode
+    ? await transaction.coupon.findUniqueOrThrow({ where: { code: directPurchase.couponCode } })
+    : null;
+  const subtotal = rupees(amountMinor(quote.subtotal));
+  const { cost, total } = quote.shipping[information.shippingMethod];
+  if (total > MAX_AMOUNT_MINOR / 100) {
+    throw new ApiError({
+      statusCode: 409, code: "DIRECT_TOTAL_OUT_OF_RANGE", message: "Change the delivery method or reduce the quantity.",
+    });
+  }
 
   const inventoryUpdate =
     await transaction.product.updateMany({
@@ -679,6 +762,10 @@ async function createDirectOrder(
     });
   }
 
+  if (coupon) {
+    await consumeOrderCoupon(transaction, coupon, subtotal, evaluatedAt, "DIRECT_COUPON_INVALID");
+  }
+
   return transaction.order.create({
     data: {
       orderNumber:
@@ -689,7 +776,7 @@ async function createDirectOrder(
       addressId:
         resolvedAddress.addressId,
 
-      couponId: null,
+      couponId: coupon?.id ?? null,
 
       status:
         information.paymentMethod === "ONLINE" ? OrderStatus.PENDING : OrderStatus.CONFIRMED,
@@ -718,10 +805,10 @@ async function createDirectOrder(
         resolvedAddress.address,
 
       subtotal,
-      discountAmount: 0,
-      shippingCost,
-      taxAmount,
-      total,
+      discountAmount: rupees(amountMinor(quote.discountAmount)),
+      shippingCost: rupees(amountMinor(cost)),
+      taxAmount: 0,
+      total: rupees(amountMinor(total)),
 
       notes:
         information.notes ??
@@ -935,74 +1022,7 @@ async function createCartOrder(
   }
 
   if (coupon) {
-    const couponUsageUpdate =
-      await transaction.coupon.updateMany({
-        where: {
-          id: coupon.id,
-          isActive: true,
-          minimumSubtotal: {
-            lte: subtotal,
-          },
-          ...(coupon.usageLimit ===
-          null
-            ? {}
-            : {
-                usageCount: {
-                  lt:
-                    coupon.usageLimit,
-                },
-              }),
-          AND: [
-            {
-              OR: [
-                {
-                  startsAt:
-                    null,
-                },
-                {
-                  startsAt: {
-                    lte:
-                      couponEvaluatedAt,
-                  },
-                },
-              ],
-            },
-            {
-              OR: [
-                {
-                  expiresAt:
-                    null,
-                },
-                {
-                  expiresAt: {
-                    gte:
-                      couponEvaluatedAt,
-                  },
-                },
-              ],
-            },
-          ],
-        },
-
-        data: {
-          usageCount: {
-            increment: 1,
-          },
-        },
-      });
-
-    if (
-      couponUsageUpdate.count !==
-      1
-    ) {
-      throw new ApiError({
-        statusCode: 409,
-        code:
-          "CART_COUPON_INVALID",
-        message:
-          "The applied coupon is no longer valid. Review your cart before checkout.",
-      });
-    }
+    await consumeOrderCoupon(transaction, coupon, subtotal, couponEvaluatedAt, "CART_COUPON_INVALID");
   }
 
   const order =
