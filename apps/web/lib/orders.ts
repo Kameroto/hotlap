@@ -76,6 +76,7 @@ export function getPaymentMethodLabel(
     PaymentMethod,
     string
   > = {
+    ONLINE: "Online payment",
     CASH_ON_DELIVERY:
       "Cash on Delivery",
     UPI: "UPI",
@@ -344,3 +345,7 @@ export const orderSupportLabels: Record<OrderSupportKind, string> = { CANCELLATI
 export const orderSupportStatusLabels: Record<OrderSupportStatus, string> = {
   REQUESTED: "Awaiting review", APPROVED: "Approved", REJECTED: "Rejected", INSPECTED: "Inspected", RESOLVED: "Resolved",
 };
+
+export const refundStatusLabels = {
+  REQUESTED: "Queued", PENDING: "Processing", SUCCEEDED: "Refunded", REJECTED: "Rejected",
+} as const;

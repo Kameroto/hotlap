@@ -19,6 +19,7 @@ export type PaymentStatus =
 
 export type PaymentMethod =
   | "CASH_ON_DELIVERY"
+  | "ONLINE"
   | "UPI"
   | "CARD"
   | "NET_BANKING"
@@ -102,6 +103,7 @@ export type CreateOrderSupportRequest = { reason: string; updatedAt: string } & 
 
 export type OrderDetails =
   OrderSummary & {
+    payment?: OrderPayment;
     customerEmail: string;
     customerPhone: string;
     customerName: string;
@@ -159,7 +161,7 @@ export type CreateOrderRequest = {
     | "STANDARD"
     | "EXPRESS";
 
-  paymentMethod: "CASH_ON_DELIVERY";
+  paymentMethod: "CASH_ON_DELIVERY" | "ONLINE";
 
   notes?: string | null;
 };
@@ -170,4 +172,19 @@ export type OrderTimelineStep = {
   description: string;
   completedAt?: string;
   isCompleted: boolean;
+};
+
+export type OrderRefund = {
+  id: string;
+  amountMinor: number;
+  method: "COD" | "GATEWAY";
+  status: "REQUESTED" | "PENDING" | "SUCCEEDED" | "REJECTED";
+  createdAt: string;
+};
+
+export type OrderPayment = {
+  status?: "RESERVED" | "EXPIRED" | "CAPTURED" | "LATE_CAPTURE" | "REVIEW";
+  expiresAt?: string;
+  provider?: string;
+  refunds: OrderRefund[];
 };

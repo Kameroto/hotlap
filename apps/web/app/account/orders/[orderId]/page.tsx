@@ -1,5 +1,6 @@
 "use client";
 
+import OrderPaymentControls from "@/components/orders/OrderPaymentControls";
 import CustomerOrderSupport from "@/components/orders/CustomerOrderSupport";
 
 import {
@@ -507,6 +508,7 @@ export default function OrderDetailsPage() {
                 order.status,
               )}
             </p>
+            <OrderPaymentControls order={order} onReload={() => void loadOrder()} />
           </section>
 
           <section className="rounded-3xl border border-border bg-card/90 p-5 sm:p-6">

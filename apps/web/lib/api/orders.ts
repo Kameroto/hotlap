@@ -46,3 +46,21 @@ export function createOrderSupportRequest(orderId: string, request: CreateOrderS
     method: "POST", body: JSON.stringify(request),
   }, { retryAfterRefresh: false });
 }
+
+export function getPaymentOptions(signal: AbortSignal) {
+  return apiRequest<{ online: boolean }>("/payment-options", { signal }, {
+    includeAuthentication: false, retryAfterRefresh: false,
+  });
+}
+
+export type HostedCheckout = {
+  provider: string;
+  mode: "sandbox" | "production";
+  paymentSessionId: string;
+};
+
+export function checkOrderPayment(orderId: string, action: "resume" | "verify", signal?: AbortSignal) {
+  return apiRequest<{ checkout: HostedCheckout | null }>(`/orders/${encodeURIComponent(orderId)}/payment`, {
+    method: "POST", body: JSON.stringify({ action }), signal,
+  }, { retryAfterRefresh: false });
+}

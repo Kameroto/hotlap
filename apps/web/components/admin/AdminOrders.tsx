@@ -12,7 +12,7 @@ import AdminOrderDetails from "./AdminOrderDetails";
 
 const statuses: OrderStatus[] = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "REFUNDED"];
 const paymentStatuses: PaymentStatus[] = ["PENDING", "AUTHORIZED", "PAID", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED"];
-const filterNames = ["search", "status", "paymentStatus", "requestKind", "requestStatus"];
+const filterNames = ["search", "status", "paymentStatus", "requestKind", "requestStatus", "paymentAttention"];
 
 type OrderList = Awaited<ReturnType<typeof getAdminOrders>>;
 
@@ -95,6 +95,9 @@ export default function AdminOrders({ onAccessError }: { onAccessError: () => vo
             {Object.entries(orderSupportStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
         </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input name="paymentAttention" value="true" type="checkbox" /> Payments that need review
+        </label>
         <Button type="submit" variant="outline" className="min-h-11">Apply order filters</Button>
       </form>
       {listError && <p role="alert">{listError} <button type="button" className="min-h-11 underline" onClick={reload}>Reload orders</button></p>}
@@ -106,6 +109,7 @@ export default function AdminOrders({ onAccessError }: { onAccessError: () => vo
             <p className="font-semibold">{item.orderNumber}</p>
             <p className="text-sm">{item.customerName} · {getOrderStatusLabel(item.status)} · {formatCurrency(Number(item.total))}</p>
             <p className="text-sm text-muted-foreground">{formatOrderDate(item.placedAt)} · {getPaymentStatusLabel(item.paymentStatus, item.paymentMethod, item.status)}</p>
+            {item.paymentAttention && <p className="text-sm">Payment review required</p>}
             {item.supportRequests.map(request => <p key={request.kind} className="text-sm">{orderSupportLabels[request.kind]} · {orderSupportStatusLabels[request.status]}</p>)}
           </div>
           <Button type="button" variant="outline" className="min-h-11" aria-label={`Open order ${item.orderNumber}`} onClick={event => {

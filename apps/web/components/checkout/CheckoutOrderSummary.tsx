@@ -2,7 +2,6 @@ import Link from "next/link";
 
 import {
   LoaderCircle,
-  PackageCheck,
   ShieldCheck,
   Tag,
 } from "lucide-react";
@@ -30,7 +29,12 @@ import {
   formatCurrency,
 } from "@/lib/format-currency";
 
+type CheckoutMethod = "CASH_ON_DELIVERY" | "ONLINE";
+
 type CheckoutOrderSummaryProps = {
+  onlineAvailable: boolean;
+  paymentMethod: CheckoutMethod;
+  onPaymentMethodChange: (method: CheckoutMethod) => void;
   items: ServerCartItem[];
   subtotal: number;
   discountAmount: number;
@@ -45,6 +49,9 @@ type CheckoutOrderSummaryProps = {
 };
 
 export default function CheckoutOrderSummary({
+  onlineAvailable,
+  paymentMethod,
+  onPaymentMethodChange,
   items,
   subtotal,
   discountAmount,
@@ -164,19 +171,21 @@ export default function CheckoutOrderSummary({
         </div>
       </dl>
 
-      <div className="mt-6 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.055] p-4">
-        <div className="flex gap-3">
-          <PackageCheck className="mt-0.5 size-5 shrink-0 text-emerald-400" />
-          <div>
-            <p className="font-semibold text-foreground">
-              Cash on Delivery
-            </p>
-            <p className="hotlap-supporting-text mt-1 leading-5 text-muted-foreground">
-              Cash on Delivery is the currently available payment method for this order.
-            </p>
-          </div>
-        </div>
-      </div>
+      {onlineAvailable ? (
+        <fieldset className="mt-6 space-y-2 rounded-xl border border-border px-3 pb-3" disabled={isSubmitting}>
+          <legend className="px-1 text-sm font-semibold">Payment method</legend>
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="radio" name="payment-method" checked={paymentMethod === "CASH_ON_DELIVERY"}
+              onChange={() => onPaymentMethodChange("CASH_ON_DELIVERY")} />
+            Cash on Delivery
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="radio" name="payment-method" checked={paymentMethod === "ONLINE"}
+              onChange={() => onPaymentMethodChange("ONLINE")} />
+            Pay online with Cashfree
+          </label>
+        </fieldset>
+      ) : <p className="mt-6 rounded-xl border border-border p-4 text-sm font-semibold">Cash on Delivery</p>}
 
       <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background">
         <input
@@ -228,8 +237,8 @@ export default function CheckoutOrderSummary({
           <ShieldCheck className="size-4" />
         )}
         {isSubmitting
-          ? "Placing Order..."
-          : "Place Order"}
+          ? "Saving checkout…"
+          : paymentMethod === "ONLINE" ? "Continue to payment" : "Place Order"}
       </Button>
 
       <p className="hotlap-supporting-text mt-3 text-center leading-5 text-muted-foreground">

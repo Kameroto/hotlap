@@ -10,6 +10,8 @@ import { formatOrderDate, getOrderStatusLabel, getPaymentMethodLabel, getPayment
   orderSupportLabels, orderSupportStatusLabels } from "@/lib/orders";
 import { fieldClass, panelClass } from "./AdminCatalogueEditors";
 
+import AdminOrderPayment from "./AdminOrderPayment";
+
 type SelectedAction = { name: OrderActionName; request?: AdminSupportRequest };
 type Props = { order: AdminOrder; onUpdated: () => void; onReload: () => void; onAccessError: () => void };
 
@@ -111,6 +113,7 @@ export default function AdminOrderDetails({ order, onUpdated, onReload, onAccess
       {busy && <p role="status">Saving order update…</p>}
       {error && <p role="alert">{error} <button type="button" className="min-h-11 underline" onClick={onReload}>Reload order</button></p>}
     </form>}
+    <AdminOrderPayment order={order} onReload={onReload} onAccessError={onAccessError} />
     {order.supportRequests.length > 0 && <section className="space-y-3 border-t pt-4" aria-label="Order requests">
       <h3 className="font-semibold">Order requests</h3>
       {order.supportRequests.map(request => <section key={request.id} className="space-y-2 rounded-lg border p-3 text-sm">

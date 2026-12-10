@@ -2,7 +2,11 @@ import type { CreateOrderRequest } from "@/types/order";
 
 export type CheckoutAttempt = { key: string; fingerprint: string };
 
-export async function fingerprintCheckout(request: CreateOrderRequest): Promise<string> {
+export function fingerprintCheckout(request: CreateOrderRequest) {
+  return fingerprintRequest(request);
+}
+
+export async function fingerprintRequest(request: object): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(JSON.stringify(request)),

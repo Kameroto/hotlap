@@ -60,6 +60,7 @@ import type {
 
 import {
   createOrder,
+  getPaymentOptions,
 } from "@/lib/api/orders";
 
 import {
@@ -158,6 +159,8 @@ export default function CheckoutForm({
   directProduct = null,
 }: CheckoutFormProps) {
   const router = useRouter();
+  const [onlineAvailable, setOnlineAvailable] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<CreateOrderRequest["paymentMethod"]>("CASH_ON_DELIVERY");
 
   const user = useAuthStore(
     (state) => state.user,
@@ -293,6 +296,15 @@ export default function CheckoutForm({
       confirmOrderDetails: false,
     },
   });
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    const controller = new AbortController();
+    void getPaymentOptions(controller.signal).then(({ online }) => {
+      if (!controller.signal.aborted) setOnlineAvailable(online);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [authStatus]);
 
   const addressMode = useWatch({
     control,
@@ -808,8 +820,7 @@ export default function CheckoutForm({
             ? "EXPRESS"
             : "STANDARD",
 
-        paymentMethod:
-          "CASH_ON_DELIVERY",
+        paymentMethod,
 
         notes:
           values.orderNotes?.trim() ||
@@ -841,11 +852,15 @@ export default function CheckoutForm({
       saveCheckoutAttempt(user.id, attempt);
       const response = await createOrder(request, attempt.key);
 
-      const successMessage =
-        `Order ${response.order.orderNumber} placed successfully.`;
-
       checkoutAttempt.current = null;
       saveCheckoutAttempt(user.id, null);
+      if (paymentMethod === "ONLINE") {
+        if (!directCheckoutIsValid) void refreshCart().catch(() => {});
+        router.push(`/account/orders/${response.order.id}`);
+        return;
+      }
+
+      const successMessage = `Order ${response.order.orderNumber} placed successfully.`;
       setSubmissionFeedback({
         type: "success",
         message: successMessage,
@@ -898,7 +913,7 @@ export default function CheckoutForm({
           "INSUFFICIENT_STOCK", "PRODUCT_UNAVAILABLE", "CART_COUPON_INVALID",
         ].includes(error.code) ||
         (startedNewAttempt && [
-          "INVALID_ORDER_INFORMATION", "INVALID_IDEMPOTENCY_KEY",
+          "INVALID_ORDER_INFORMATION", "INVALID_IDEMPOTENCY_KEY", "ONLINE_PAYMENT_UNAVAILABLE", "ONLINE_PAYMENT_MINIMUM",
           "CHECKOUT_RETRY_REQUIRED",
         ].includes(error.code))
       )) {
@@ -1211,6 +1226,9 @@ export default function CheckoutForm({
             </div>
 
             <CheckoutOrderSummary
+              onlineAvailable={onlineAvailable}
+              paymentMethod={paymentMethod}
+              onPaymentMethodChange={setPaymentMethod}
               items={checkoutItems}
               subtotal={
                 checkoutSubtotal
