@@ -1,6 +1,8 @@
 import type {
   OrderDetails,
   OrderStatus,
+  OrderSupportKind,
+  OrderSupportStatus,
   OrderTimelineStep,
   PaymentMethod,
   PaymentStatus,
@@ -17,6 +19,7 @@ export function getOrderStatusLabel(
     PENDING: "Pending",
     CONFIRMED: "Confirmed",
     PROCESSING: "Processing",
+    PACKED: "Packed",
     SHIPPED: "Shipped",
     OUT_FOR_DELIVERY:
       "Out for Delivery",
@@ -43,6 +46,9 @@ export function getOrderStatusClassName(
 
     PROCESSING:
       "border border-amber-400/30 bg-amber-400/10 text-amber-300",
+
+    PACKED:
+      "border border-primary/25 bg-primary/10 text-primary",
 
     SHIPPED:
       "border border-violet-400/30 bg-violet-400/10 text-violet-300",
@@ -87,13 +93,14 @@ export function getPaymentMethodLabel(
 export function getPaymentStatusLabel(
   paymentStatus: PaymentStatus,
   paymentMethod: PaymentMethod,
+  orderStatus?: OrderStatus,
 ): string {
   if (
     paymentMethod ===
       "CASH_ON_DELIVERY" &&
     paymentStatus === "PENDING"
   ) {
-    return "Payment due on delivery";
+    return orderStatus === "CANCELLED" ? "No payment due" : "Payment due on delivery";
   }
 
   const labels: Record<
@@ -144,6 +151,7 @@ function hasReachedStatus(
       "PENDING",
       "CONFIRMED",
       "PROCESSING",
+      "PACKED",
       "SHIPPED",
       "OUT_FOR_DELIVERY",
       "DELIVERED",
@@ -262,6 +270,15 @@ export function buildOrderTimeline(
     },
 
     {
+      status: "PACKED",
+      title: "Packed",
+      description: hasReachedStatus(order.status, "PACKED")
+        ? "Your order is packed for dispatch."
+        : "Packing follows preparation.",
+      completedAt: order.packedAt ?? undefined,
+      isCompleted: hasReachedStatus(order.status, "PACKED"),
+    },
+    {
       status: "SHIPPED",
       title: "Shipped",
       description:
@@ -321,3 +338,9 @@ export function buildOrderTimeline(
     },
   ];
 }
+
+
+export const orderSupportLabels: Record<OrderSupportKind, string> = { CANCELLATION: "Cancellation", RETURN: "Return" };
+export const orderSupportStatusLabels: Record<OrderSupportStatus, string> = {
+  REQUESTED: "Awaiting review", APPROVED: "Approved", REJECTED: "Rejected", INSPECTED: "Inspected", RESOLVED: "Resolved",
+};

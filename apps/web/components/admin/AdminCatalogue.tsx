@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import AdminOrders from "./AdminOrders";
 import { Button } from "@/components/ui/button";
 import { CategoryEditor, fieldClass, InventoryEditor, panelClass, ProductEditor } from "./AdminCatalogueEditors";
 import { catalogueError, getAdminCatalogue, getAdminProduct, isCatalogueAccessError,
@@ -25,13 +27,15 @@ export default function AdminCatalogue() {
 }
 
 function Catalogue() {
-  const [tab, setTab] = useState<"products" | "categories">("products");
+  const section = useSearchParams().get("section");
+  const [tab, setTab] = useState<"products" | "categories" | "orders">(section === "orders" ? "orders" : "products");
   const [query, setQuery] = useState(initialQuery);
   const [selection, setSelection] = useState<Selection>();
   const [list, setList] = useState<CataloguePage>();
   const [details, setDetails] = useState<ProductDetails>();
   const [revision, setRevision] = useState(0);
   const [denied, setDenied] = useState(false);
+  const accessDenied = useCallback(() => setDenied(true), []);
   const [listError, setListError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [notice, setNotice] = useState("");
@@ -44,7 +48,7 @@ function Catalogue() {
   }, [selection]);
 
   useEffect(() => {
-    if (denied) return;
+    if (denied || tab === "orders") return;
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(query.page) });
     for (const [key, value] of Object.entries(query)) if (typeof value === "string" && value) params.set(key, value);
@@ -57,7 +61,7 @@ function Catalogue() {
       },
     );
     return () => controller.abort();
-  }, [query, revision, denied]);
+  }, [query, revision, denied, tab]);
 
   useEffect(() => {
     if (!detailId || denied) return;
@@ -111,7 +115,10 @@ function Catalogue() {
         onClick={() => { setTab("products"); select(); }}>Products and stock</Button>
       <Button type="button" className={buttonClass} variant={tab === "categories" ? "default" : "outline"} aria-pressed={tab === "categories"}
         onClick={() => { setTab("categories"); select(); }}>Categories</Button>
+      <Button type="button" className={buttonClass} variant={tab === "orders" ? "default" : "outline"} aria-pressed={tab === "orders"}
+        onClick={() => { setTab("orders"); select(); }}>Orders</Button>
     </nav>
+    {tab === "orders" ? <AdminOrders onAccessError={accessDenied} /> : <>
     {listError && <p role="alert">{listError} <button type="button" className="min-h-11 underline" onClick={reload}>Reload catalogue</button></p>}
     {!list && !listError && <p role="status">Loading catalogue…</p>}
     {notice && <p role="status">{notice}</p>}
@@ -181,5 +188,6 @@ function Catalogue() {
           <InventoryEditor key={`${product.id}/${product.updatedAt}`} details={details} {...editor} />}
       </div>}
     </div>}
+    </>}
   </div>;
 }

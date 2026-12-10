@@ -2,6 +2,7 @@ export type OrderStatus =
   | "PENDING"
   | "CONFIRMED"
   | "PROCESSING"
+  | "PACKED"
   | "SHIPPED"
   | "OUT_FOR_DELIVERY"
   | "DELIVERED"
@@ -71,6 +72,34 @@ export type OrderSummary = {
   items: OrderItem[];
 };
 
+export type OrderSupportKind = "CANCELLATION" | "RETURN";
+export type OrderSupportStatus = "REQUESTED" | "APPROVED" | "REJECTED" | "INSPECTED" | "RESOLVED";
+
+export type OrderReturnLine = {
+  orderItemId: string;
+  quantity: number;
+  acceptedQuantity: number | null;
+  restockQuantity: number | null;
+};
+
+export type OrderSupportRequest = {
+  id: string;
+  kind: OrderSupportKind;
+  status: OrderSupportStatus;
+  reason: string;
+  createdAt: string;
+  updatedAt: string;
+  lines: OrderReturnLine[];
+  refundPending: boolean;
+};
+
+export type Shipment = { carrier: string; trackingReference: string };
+
+export type CreateOrderSupportRequest = { reason: string; updatedAt: string } & (
+  | { kind: "CANCELLATION" }
+  | { kind: "RETURN"; items: Pick<OrderReturnLine, "orderItemId" | "quantity">[] }
+);
+
 export type OrderDetails =
   OrderSummary & {
     customerEmail: string;
@@ -88,6 +117,10 @@ export type OrderDetails =
     notes: string | null;
 
     confirmedAt: string | null;
+    packedAt?: string | null;
+    shipment?: Shipment | null;
+    availableRequests?: OrderSupportKind[];
+    supportRequests?: OrderSupportRequest[];
     shippedAt: string | null;
     deliveredAt: string | null;
     cancelledAt: string | null;

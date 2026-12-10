@@ -1,5 +1,7 @@
 "use client";
 
+import CustomerOrderSupport from "@/components/orders/CustomerOrderSupport";
+
 import {
   useCallback,
   useEffect,
@@ -352,6 +354,8 @@ export default function OrderDetailsPage() {
             </div>
           </section>
 
+          <CustomerOrderSupport key={`${order.id}/${order.updatedAt}`} order={order} onReload={() => void loadOrder()} />
+
           <section className="min-w-0 rounded-3xl border border-border bg-card/90 p-5 shadow-[0_16px_50px_rgba(0,0,0,0.18)] sm:p-7">
             <div className="flex items-center gap-3">
               <MapPin className="h-6 w-6 text-primary" />
@@ -500,6 +504,7 @@ export default function OrderDetailsPage() {
               {getPaymentStatusLabel(
                 order.paymentStatus,
                 order.paymentMethod,
+                order.status,
               )}
             </p>
           </section>

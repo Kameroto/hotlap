@@ -4,6 +4,7 @@ import {
 
 import type {
   CreateOrderRequest,
+  CreateOrderSupportRequest,
   OrderDetailsResponse,
   OrdersResponse,
 } from "@/types/order";
@@ -38,4 +39,10 @@ export async function getOrderDetails(
       orderId,
     )}`,
   );
+}
+
+export function createOrderSupportRequest(orderId: string, request: CreateOrderSupportRequest) {
+  return apiRequest<{ id: string }>(`/orders/${encodeURIComponent(orderId)}/requests`, {
+    method: "POST", body: JSON.stringify(request),
+  }, { retryAfterRefresh: false });
 }
