@@ -499,3 +499,20 @@ New products start as drafts with zero stock. Archive products to withdraw
 them while keeping the product IDs and purchase snapshots used by orders.
 Move or archive active products before disabling a category. The image
 editor references published local files under `/products/` and `/images/`.
+
+## Phase 6B order operations
+
+ADMIN and STAFF with recent MFA can read operator orders, manage fulfilment and
+record return receipt and inspection. ADMIN is required to cancel orders,
+review customer requests and resolve returns. A current operator and session
+are rechecked under lock before mutation. Customers can create requests and
+view tracking only for their own order. Customer responses omit operator notes
+and COD collection references. Audit events use identifiers and action outcomes
+without copying addresses, carrier references, reasons or collection data.
+
+The runtime updates operational order columns and appends stock restoration
+records. Existing purchase amounts and order snapshots are read-only after
+checkout. Shipment and return grants permit inserts and scoped updates. The
+export identity can read the append-only restoration ledger and administrative
+audit entries, which share a correlation ID. The shared runtime remains trusted
+with its operational writes.

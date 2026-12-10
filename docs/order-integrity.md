@@ -124,3 +124,44 @@ stages released ports 3100 and 4100 and reported no owned processes or
 cleanup errors. E2E TypeScript, targeted ESLint, whitespace, and the
 focused fixture-authorization contract passed. No existing environment was
 migrated or deployed.
+
+## Phase 6B order operations
+
+Checkout still creates a confirmed COD order and deducts stock in the checkout
+transaction. Operators can confirm a legacy pending order, start processing,
+pack, record dispatch, optionally mark out for delivery, and record delivery.
+Dispatch creates one shipment with a carrier name and tracking reference.
+Operators may correct those details in transit or add them to a legacy shipped
+order. Customer order details show the reference and current fulfilment status.
+Delivery requires a collection reference and a collected amount equal to the
+purchase total. The operator verifies the reference against the carrier record
+before entering it. Recording delivery and COD collection sets the payment to
+paid in the same transaction. Operators enter carrier and collection details manually.
+
+An owner can submit one cancellation request for an unpaid COD order before
+dispatch. While awaiting review it pauses fulfilment. An administrator can
+reject it to resume fulfilment, approve it to cancel the order, or cancel an
+eligible order directly when no request is awaiting review. Cancellation leaves
+purchase totals and the original coupon redemption intact. The customer sees
+that payment is no longer due. A shipped or paid order cannot be cancelled here.
+
+An owner can submit one return request for a delivered COD order within 14 days
+of its recorded delivery. The request can include multiple purchased lines up
+to their original quantities. A rejection closes the request. Approval permits
+staff to record receipt and inspection. Each line records quantities accepted
+and eligible to restock. An administrator resolves the inspection, including
+inspections with zero accepted or restockable units. Accepted items on a paid
+order are shown as pending refund review. Resolution preserves the original
+payment state. Refund execution belongs to Phase 6C.
+
+All actions use the observed order revision under a row lock. A stale client
+must reload the order. Cancellation and return resolution restore only eligible
+linked product quantities. Archived products retain their stock records. Restoration requires a retained
+product link. A unique append-only restoration row
+per affected order line prevents repeated restoration. The inventory changes,
+restoration rows, order/request state, and successful audit event commit together.
+
+Apply additive migration `20261208150000_order_operations`, update runtime grants
+and regenerate Prisma Client before enabling the feature. Historical orders keep
+their status, payment state, amounts and purchase snapshots. Legacy shipment, delivery and COD evidence fields retain their recorded values
+or stay empty.
