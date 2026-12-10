@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import AdminJobs from "./AdminJobs";
 import AdminOrders from "./AdminOrders";
 import { Button } from "@/components/ui/button";
 import { CategoryEditor, fieldClass, InventoryEditor, panelClass, ProductEditor } from "./AdminCatalogueEditors";
@@ -28,7 +29,9 @@ export default function AdminCatalogue() {
 
 function Catalogue() {
   const section = useSearchParams().get("section");
-  const [tab, setTab] = useState<"products" | "categories" | "orders">(section === "orders" ? "orders" : "products");
+  const [tab, setTab] = useState<"products" | "categories" | "orders" | "jobs">(
+    section === "orders" || section === "jobs" ? section : "products",
+  );
   const [query, setQuery] = useState(initialQuery);
   const [selection, setSelection] = useState<Selection>();
   const [list, setList] = useState<CataloguePage>();
@@ -48,7 +51,7 @@ function Catalogue() {
   }, [selection]);
 
   useEffect(() => {
-    if (denied || tab === "orders") return;
+    if (denied || tab === "orders" || tab === "jobs") return;
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(query.page) });
     for (const [key, value] of Object.entries(query)) if (typeof value === "string" && value) params.set(key, value);
@@ -117,8 +120,11 @@ function Catalogue() {
         onClick={() => { setTab("categories"); select(); }}>Categories</Button>
       <Button type="button" className={buttonClass} variant={tab === "orders" ? "default" : "outline"} aria-pressed={tab === "orders"}
         onClick={() => { setTab("orders"); select(); }}>Orders</Button>
+      <Button type="button" className={buttonClass} variant={tab === "jobs" ? "default" : "outline"} aria-pressed={tab === "jobs"}
+        onClick={() => { setTab("jobs"); select(); }}>Failed jobs</Button>
     </nav>
-    {tab === "orders" ? <AdminOrders onAccessError={accessDenied} /> : <>
+    {tab === "orders" ? <AdminOrders onAccessError={accessDenied} /> : tab === "jobs" ?
+      <AdminJobs onAccessError={accessDenied} /> : <>
     {listError && <p role="alert">{listError} <button type="button" className="min-h-11 underline" onClick={reload}>Reload catalogue</button></p>}
     {!list && !listError && <p role="status">Loading catalogue…</p>}
     {notice && <p role="status">{notice}</p>}
