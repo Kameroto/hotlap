@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { EmailConfiguration } from "../src/jobs/email.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { requireOrderTestDatabase } from "./order-test-database.js";
@@ -10,6 +11,10 @@ let runtime: typeof import("../src/lib/prisma.js").prisma;
 let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
 let hashPassword: typeof import("../src/auth/password.js").hashPassword;
 const delivered: string[] = [];
+let runJobs: typeof import("../src/jobs/notifications.js").runNotificationJobs;
+const emailConfig: EmailConfiguration = { key: Buffer.alloc(32, 23), provider: { orderEmail: false,
+  async send(message) { delivered.push(message.recipient); },
+} };
 const password = "SyntheticOperator123";
 const origin = "http://localhost:3000";
 const base = "/api/v1/admin/mfa";
@@ -30,7 +35,8 @@ before(async () => {
   `;
   assert.deepEqual(identity, { role: "hotlap_213_runtime", socket: true, db: ownerUrl.pathname.slice(1) });
   const { buildApp } = await import("../src/app.js");
-  app = await buildApp({ passwordResetDelivery: async message => { delivered.push(message.recipient); } });
+  ({ runNotificationJobs: runJobs } = await import("../src/jobs/notifications.js"));
+  app = await buildApp({ email: emailConfig });
 });
 after(async () => {
   try { await app?.close(); } finally { await Promise.all([owner?.$disconnect(), runtime?.$disconnect()]); }
@@ -54,8 +60,8 @@ function testAuthenticator() {
       const idLength = Buffer.alloc(2);
       idLength.writeUInt16BE(idBytes.length);
       const authData = Buffer.concat([hash("localhost"), Buffer.from([0x45]), Buffer.alloc(20), idLength, idBytes, key]);
-      const attestationObject = isoCBOR.encode(new Map<string, string | Map<unknown, unknown> | Uint8Array>([
-        ["fmt", "none"], ["attStmt", new Map()], ["authData", authData],
+      const attestationObject = isoCBOR.encode(new Map<string, string | Map<string, never> | Uint8Array>([
+        ["fmt", "none"], ["attStmt", new Map<string, never>()], ["authData", authData],
       ]));
       return { ...credential, response: {
         clientDataJSON: b64(data("webauthn.create", challenge, site)), attestationObject: b64(attestationObject),
@@ -218,6 +224,7 @@ test("replacement requires recent MFA; recovery consumes the owner grant, retire
   assert.equal((await c.post(`${base}/options`, { purpose: "RECOVER", password }, signedAgain.headers)).statusCode, 403);
   const reset = await c.post("/api/v1/auth/password-reset/request", { email: operator.email });
   assert.equal(reset.statusCode, 202);
+  await runJobs(owner, emailConfig);
   assert.equal(await owner.passwordReset.count({ where: { userId: operator.id } }), 0);
   assert(!delivered.includes(operator.email));
   await grant(operator.id, "RECOVER");

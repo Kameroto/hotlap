@@ -16,7 +16,11 @@ const customerPath = `/api/v1/orders/${id}`;
 const operatorPath = `/api/v1/admin/orders/${id}`;
 const listPath = '/api/v1/admin/orders';
 
-type Scenario = 'dispatch' | 'inspect' | 'return' | 'cancel';
+const jobId = '00000000-0000-4000-8000-000000000945';
+const jobsPath = '/api/v1/admin/jobs/failed';
+const retryPath = `/api/v1/admin/jobs/${jobId}/retry`;
+
+type Scenario = 'dispatch' | 'inspect' | 'return' | 'cancel' | 'jobs';
 function returnRequest(): AdminSupportRequest {
   return { id: requestId, kind: 'RETURN', status: 'APPROVED', reason: 'Synthetic reason', createdAt: revision, updatedAt: revision,
     lines: [{ orderItemId: line.id, quantity: 1, acceptedQuantity: null, restockQuantity: null }],
@@ -30,7 +34,7 @@ const test = base.extend<{ scenario: Scenario; writes: string[] }>({
   writes: [async ({ context, page, scenario }, use, info) => {
     expect(info.config.metadata.production).toBe(true);
     expect(process.env.HOTLAP_CATALOGUE_RUNNER_DIR).toBeTruthy();
-    const role = scenario === 'dispatch' || scenario === 'inspect' ? 'STAFF' : 'CUSTOMER';
+    const role = scenario === 'jobs' ? 'ADMIN' : scenario === 'dispatch' || scenario === 'inspect' ? 'STAFF' : 'CUSTOMER';
     const faults: string[] = [];
     const writes: string[] = [];
     const order: OrderDetails = { ...acceptanceOrder,
@@ -55,7 +59,7 @@ const test = base.extend<{ scenario: Scenario; writes: string[] }>({
       if (!url.username && !url.password && !headers.cookie) {
         if (url.origin === web && !credential && !path.startsWith('/api/') && ['GET', 'HEAD'].includes(method)) return route.continue();
         const allowed = [listPath, operatorPath, `${operatorPath}/actions`, customerPath, `${customerPath}/requests`,
-          '/api/v1/auth/refresh', '/api/v1/cart', '/api/v1/wishlist'];
+          ...(scenario === 'jobs' ? [jobsPath, retryPath] : []), '/api/v1/auth/refresh', '/api/v1/cart', '/api/v1/wishlist'];
         if (url.origin === api && allowed.includes(path)) {
           if (method === 'OPTIONS' && headers.origin === web) return route.fulfill({ status: 204, headers: cors });
           if (method === 'POST' && path === '/api/v1/auth/refresh' && !credential) {
@@ -67,6 +71,16 @@ const test = base.extend<{ scenario: Scenario; writes: string[] }>({
           }
           if (credential === `Bearer ${token}`) {
             if (method === 'GET' && path === '/api/v1/wishlist') return respond({ items: [], totalItems: 0 });
+            if (scenario === 'jobs' && method === 'GET' && path === jobsPath) {
+              return respond({ jobs: writes.length ? [] : [{ id: jobId, orderId: id, kind: 'ORDER_DISPATCHED',
+                failedAt: revised, attempts: 6, failureCode: 'DELIVERY_FAILED', canRetry: true }],
+              page: 1, hasMore: false, canRetry: true });
+            }
+            if (scenario === 'jobs' && method === 'POST' && path === retryPath && !writes.length) {
+              expect(request.postData()).toBeNull();
+              writes.push(path);
+              return respond({ id: jobId });
+            }
             if (role === 'STAFF' && method === 'GET' && path === listPath) {
               const page = Number(url.searchParams.get('page'));
               return respond({ orders: [{ ...order, total: String(order.total), supportRequests: operatorRequest ? [operatorRequest] : [] }],
@@ -180,5 +194,20 @@ test.describe('cancel', () => {
     await expect(page.getByRole('heading', { name: 'Cancellation · Awaiting review' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Request cancellation' })).toHaveCount(0);
     expect(writes).toEqual([`${customerPath}/requests`]);
+  });
+});
+
+
+test.describe('failed jobs', () => {
+  test.use({ scenario: 'jobs', viewport: { width: 390, height: 844 } });
+  test('administrator reviews and retries a failed notification', async ({ page, writes }) => {
+    await page.goto('/admin?section=jobs');
+    await expect(page.getByRole('heading', { name: 'Failed jobs' })).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Failed job list' })).toContainText('Email delivery failed');
+    await page.getByRole('button', { name: `Retry Order dispatched email ${jobId}` }).click();
+    await expect(page.getByText('Job queued for retry.')).toBeVisible();
+    await expect(page.getByText('No failed jobs on this page.')).toBeVisible();
+    expect(writes).toEqual([retryPath]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   });
 });

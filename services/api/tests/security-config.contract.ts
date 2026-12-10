@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { environmentSchema } from "../src/config/env.js";
 
@@ -17,4 +18,21 @@ test("production requires an exact HTTPS origin, a generated signing secret and 
   ]) assert.equal(environmentSchema.safeParse({ ...input, ...change }).success, false);
   assert.deepEqual(environmentSchema.parse({ ...input, TRUSTED_PROXY_CIDRS: "127.0.0.1, 192.0.2.0/24" }).TRUSTED_PROXY_CIDRS,
     ["127.0.0.1", "192.0.2.0/24"]);
+});
+
+test("production relays require an independent outbox key and worker login", () => {
+  const input = {
+    NODE_ENV: "production", DATABASE_URL: "postgresql://api@127.0.0.1:1/unused",
+    WEB_ORIGIN: "https://store.example.invalid", EMAIL_RELAY_URL: "https://mail.example.invalid",
+    WORKER_DATABASE_URL: "postgresql://worker@127.0.0.1:1/unused",
+    ACCESS_TOKEN_SECRET: randomBytes(32).toString("base64url"),
+    EMAIL_RELAY_TOKEN: randomBytes(32).toString("base64url"),
+    EMAIL_OUTBOX_KEY: randomBytes(32).toString("base64url"),
+  };
+  assert.equal(environmentSchema.parse(input).ONLINE_PAYMENTS_ENABLED, false);
+  for (const change of [
+    { EMAIL_OUTBOX_KEY: undefined }, { EMAIL_OUTBOX_KEY: input.ACCESS_TOKEN_SECRET },
+    { EMAIL_RELAY_URL: "http://mail.example.invalid" }, { WORKER_DATABASE_URL: undefined },
+    { WORKER_DATABASE_URL: "postgresql://%61pi@127.0.0.1:1/unused" },
+  ]) assert.equal(environmentSchema.safeParse({ ...input, ...change }).success, false);
 });

@@ -24,16 +24,19 @@ const attempts = new Map<string, RemoteAttempt[]>();
 const remoteRefunds = new Map<string, RemoteRefund>();
 const createKeys = new Map<string, string>();
 const refundKeys = new Map<string, string>();
+const attemptedCreate = new Map<string, string>();
 let gatewayWrites = 0;
 let loseCreate = false;
+let failBeforeCreate = false;
 let loseRefund = false;
 let gatewayDown = false;
 let owner: InstanceType<typeof import("../src/generated/prisma/client.js").PrismaClient>;
 let runtime: typeof import("../src/lib/prisma.js").prisma;
+let worker: typeof runtime;
 let gateway: ReturnType<typeof import("../src/payments/cashfree.js").cashfreeGateway>;
 let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
 let reconcile: typeof import("../src/payments/reconciliation.js").reconcilePayments;
-let expire: typeof import("../src/payments/payment-service.js").expireReservation;
+let sweepExpiry: typeof import("../src/payments/reconciliation.js").releaseExpiredReservations;
 let reconcileRefund: typeof import("../src/payments/refunds.js").reconcileRefund;
 let ip = 2;
 let reference = 1000;
@@ -62,6 +65,9 @@ const mockFetch: typeof fetch = async (input, init) => {
       assert.equal(body.order_meta.return_url, `https://store.example.invalid/account/orders/${id}?payment=return`);
       assert.equal(body.order_meta.notify_url, "https://api.example.invalid/api/v1/webhooks/cashfree");
       assert.equal(typeof body.order_amount, "number");
+      if (attemptedCreate.has(id)) assert.equal(attemptedCreate.get(id), key);
+      attemptedCreate.set(id, key);
+      if (failBeforeCreate) { failBeforeCreate = false; throw new Error("Simulated request lost before provider receipt"); }
       if (createKeys.has(id)) assert.equal(createKeys.get(id), key);
       else {
         gatewayWrites++;
@@ -107,6 +113,8 @@ before(async () => {
   url.username = "hotlap_213_runtime";
   process.env.DATABASE_URL = url.href;
   ({ prisma: runtime } = await import("../src/lib/prisma.js"));
+  url.username = "hotlap_222_worker";
+  worker = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }) });
   assert.deepEqual(await runtime.$queryRaw`SELECT current_user AS role, inet_client_addr() IS NULL AS socket,
     pg_has_role('hotlap_4c3_owner', 'MEMBER') AS owner_member`, [
     { role: "hotlap_213_runtime", socket: true, owner_member: false },
@@ -117,12 +125,11 @@ before(async () => {
     webOrigin: "https://store.example.invalid", webhookOrigin: "https://api.example.invalid" }, mockFetch);
   const { buildApp } = await import("../src/app.js");
   app = await buildApp({}, { onlineEnabled: true, gateway });
-  ({ reconcilePayments: reconcile } = await import("../src/payments/reconciliation.js"));
-  ({ expireReservation: expire } = await import("../src/payments/payment-service.js"));
+  ({ reconcilePayments: reconcile, releaseExpiredReservations: sweepExpiry } = await import("../src/payments/reconciliation.js"));
   ({ reconcileRefund } = await import("../src/payments/refunds.js"));
 });
 after(async () => {
-  try { await app?.close(); } finally { await Promise.all([runtime?.$disconnect(), owner?.$disconnect()]); }
+  try { await app?.close(); } finally { await Promise.all([runtime?.$disconnect(), owner?.$disconnect(), worker?.$disconnect()]); }
 });
 
 async function actor(role: UserRole = "CUSTOMER", mfa = new Date()) {
@@ -196,7 +203,7 @@ function webhook(orderId: string, paymentId: string, type: string, valid = true)
   return signedWebhook(payload, valid);
 }
 const checkWarning = (message: string) => { throw new Error(message); };
-async function tick() { await reconcile(gateway, checkWarning); }
+async function tick() { await reconcile(gateway, checkWarning, worker); }
 function submitRefund(orderId: string, admin: Actor, amountMinor: number, key = randomUUID(), externalRef?: string) {
   return post(`admin/orders/${orderId}/refunds`, admin, { amountMinor, reason: "Synthetic refund", externalRef }, key);
 }
@@ -283,7 +290,7 @@ test("contention holds stock and coupon once, expiry releases atomically, late c
   remoteOrders.get(orderId)!.order_expiry_time = expiredAt.toISOString();
   await owner.paymentIntent.update({ where: { orderId }, data: { expiresAt: expiredAt } });
   gatewayDown = true;
-  try { await Promise.all([expire(orderId), expire(orderId)]); } finally { gatewayDown = false; }
+  try { await Promise.all([sweepExpiry(worker, checkWarning), sweepExpiry(worker, checkWarning)]); } finally { gatewayDown = false; }
   assert.equal(await stock(winningItem), 1);
   assert.equal((await owner.coupon.findUniqueOrThrow({ where: { id: coupon.id } })).usageCount, 0);
   assert.equal((await read(orderId, winner)).payment.status, "EXPIRED");
@@ -338,9 +345,9 @@ test("MFA, concurrent refund limits, lost provider response, partial and full re
   assert.equal((await submitRefund(order.id, admin, 40_000, keys[index])).json().refund.id, id);
   assert.equal((await submitRefund(order.id, admin, 10_000, keys[index])).statusCode, 409);
   loseRefund = true;
-  await assert.rejects(reconcileRefund(gateway, id), /temporarily unavailable/);
+  await assert.rejects(reconcileRefund(gateway, id, worker), /temporarily unavailable/);
   assert.equal((await read(order.id, buyer)).refunds, undefined);
-  await reconcileRefund(gateway, id);
+  await reconcileRefund(gateway, id, worker);
   assert.equal(remoteRefunds.get(id)?.refund_amount, 400);
   assert.equal((await read(order.id, buyer)).payment.refunds[0].status, "PENDING");
   const providerRefund = remoteRefunds.get(id)!;
@@ -354,13 +361,17 @@ test("MFA, concurrent refund limits, lost provider response, partial and full re
   const balance = await submitRefund(order.id, admin, 29_901);
   assert.equal(balance.statusCode, 202, balance.body);
   const secondId = balance.json().refund.id;
-  await reconcileRefund(gateway, secondId);
-  remoteRefunds.get(secondId)!.refund_status = "SUCCESS";
-  await reconcileRefund(gateway, secondId);
+  await tick();
+  const balanceRemote = remoteRefunds.get(secondId);
+  assert(balanceRemote);
+  balanceRemote.refund_status = "SUCCESS";
+  await owner.paymentRefund.update({ where: { id: secondId }, data: { nextCheckAt: new Date(0) } });
+  await tick();
   const view = await read(order.id, buyer);
   assert.equal(view.paymentStatus, "REFUNDED");
   assert.equal(view.payment.refunds.length, 2);
   assert.equal(view.payment.refunds[0].reason, undefined);
+  assert.equal(await owner.backgroundJob.count({ where: { orderId: order.id, kind: "REFUND_SUCCEEDED" } }), 2);
   assert.equal((await submitRefund(order.id, admin, 1)).statusCode, 409);
   const cancellation = await post(`admin/orders/${order.id}/actions`, admin, {
     action: "CANCEL", note: "Refund verified", updatedAt: view.updatedAt,
@@ -369,6 +380,7 @@ test("MFA, concurrent refund limits, lost provider response, partial and full re
   assert.equal(await stock(item.id), 1);
   await assert.rejects(runtime.$executeRaw`UPDATE payment_intents SET "amountMinor" = 1 WHERE "orderId" = ${order.id}`, /permission denied/);
   await assert.rejects(runtime.$executeRaw`DELETE FROM payment_refunds WHERE id = ${id}`, /permission denied/);
+  await assert.rejects(worker.$queryRaw`SELECT reason, "externalRef" FROM payment_refunds WHERE id = ${id}`, /permission denied/);
   await assert.rejects(runtime.$executeRaw`UPDATE payment_attempts SET currency = 'USD' WHERE "orderId" = ${order.id}`, /permission denied/);
 });
 
@@ -417,4 +429,40 @@ test("multiple successful attempts enter review and an automatic refund cannot r
   assert.equal(queued.processedAt, null);
   await tick();
   assert((await owner.paymentEvent.findUniqueOrThrow({ where: { id: queued.id } })).processedAt);
+});
+
+test("worker recovers uncertain Cashfree creation, preserves expiry, and queues payment email once", async () => {
+  const [buyer, item, other] = await Promise.all([actor(), product(1), product(1)]);
+  const order = await buy(buyer, item.id);
+  const unopened = await buy(buyer, other.id);
+  failBeforeCreate = true;
+  assert.equal((await prepare(order.id, buyer)).statusCode, 503);
+  const firstKey = attemptedCreate.get(order.id);
+  assert(firstKey);
+  await owner.paymentIntent.update({ where: { orderId: order.id }, data: { nextCheckAt: new Date(0) } });
+  await Promise.all([tick(), tick()]);
+  assert.equal(createKeys.get(order.id), firstKey);
+  assert.equal(createKeys.has(unopened.id), false);
+  assert.equal((await prepare(order.id, buyer)).json().checkout.paymentSessionId, `synthetic-session-${order.id}`);
+  attempt(order.id, "SUCCESS");
+  await owner.paymentIntent.update({ where: { orderId: order.id }, data: { nextCheckAt: new Date(0) } });
+  await Promise.all([tick(), tick()]);
+  assert.equal((await read(order.id, buyer)).paymentStatus, "PAID");
+  assert.equal(await owner.backgroundJob.count({ where: { orderId: order.id, kind: "PAYMENT_CONFIRMED" } }), 1);
+});
+
+test("worker reconciles a verified provider refund without accessing operator notes", async () => {
+  const [buyer, item] = await Promise.all([actor(), product(1)]);
+  const order = await buy(buyer, item.id);
+  await prepare(order.id, buyer);
+  const payment = attempt(order.id, "SUCCESS");
+  await prepare(order.id, buyer, "verify");
+  const remote = { order_id: order.id, cf_payment_id: payment.cf_payment_id,
+    cf_refund_id: String(++reference), refund_id: "external-refund-synthetic", refund_amount: 12.34,
+    refund_currency: "INR", refund_status: "SUCCESS" };
+  remoteRefunds.set(remote.refund_id, remote);
+  await owner.paymentIntent.update({ where: { orderId: order.id }, data: { nextCheckAt: new Date(0) } });
+  await tick();
+  assert.equal((await read(order.id, buyer)).paymentStatus, "PARTIALLY_REFUNDED");
+  assert.equal(await owner.backgroundJob.count({ where: { orderId: order.id, kind: "REFUND_SUCCEEDED" } }), 1);
 });

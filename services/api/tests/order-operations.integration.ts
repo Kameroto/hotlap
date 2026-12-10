@@ -86,6 +86,12 @@ async function stock(productId: string) {
   return (await owner.product.findUniqueOrThrow({ where: { id: productId } })).stockQuantity;
 }
 
+async function notices(orderId: string) {
+  return (await owner.backgroundJob.findMany({
+    where: { orderId }, orderBy: { kind: "asc" }, select: { kind: true },
+  })).map(row => row.kind);
+}
+
 const shipment = { carrier: "Synthetic carrier", trackingReference: "TEST-TRACKING-01" };
 const collection = { collectionReference: "SYNTHETIC-COD", collectedAmount: "699.00" };
 async function dispatch(operator: Actor, buyer: Actor, order: { id: string; updatedAt: string }) {
@@ -148,6 +154,7 @@ test("manual fulfilment validates revisions and collection evidence while preser
   const replay = await post("orders", buyer, payload, key);
   assert.equal(replay.statusCode, 201, replay.body);
   assert.deepEqual([replay.json().order.id, replay.json().order.paymentStatus, await stock(item.id)], [order.id, "PAID", 1]);
+  assert.deepEqual(await notices(order.id), ["ORDER_CONFIRMED", "ORDER_DISPATCHED", "ORDER_DELIVERED"]);
 });
 
 test("duplicate cancellation requests and approvals restore every linked line exactly once", async () => {
@@ -175,6 +182,7 @@ test("duplicate cancellation requests and approvals restore every linked line ex
   assert.equal(await owner.orderStockRestoration.count({ where: { correlationId, kind: "CANCELLATION" } }), 2);
   assert.equal(await owner.adminAudit.count({ where: { correlationId, action: "order.review", outcome: "SUCCEEDED" } }), 1);
   assert.equal((await act(admin, completed, "APPROVE", { requestId, note: "Repeat" })).statusCode, 409);
+  assert.deepEqual(await notices(order.id), ["ORDER_CONFIRMED", "ORDER_CANCELLED"]);
 });
 
 test("return review, inspection and resolution guard item ownership, quantities and duplicate restocking", async () => {
@@ -212,6 +220,7 @@ test("return review, inspection and resolution guard item ownership, quantities 
     assert.equal((await read(order.id, buyer)).supportRequests[0].status, "INSPECTED");
     assert.equal(await stock(item.id), 1);
     assert.equal(await owner.orderStockRestoration.count({ where: { orderItemId: line } }), 0);
+    assert(!(await notices(order.id)).includes("RETURN_RESOLVED"));
   } finally { await owner.$executeRaw`ALTER TABLE admin_audit DROP CONSTRAINT test_return_rollback`; }
   const results = await Promise.all([resolve(), resolve()]);
   assert.deepEqual(results.map(result => result.statusCode).sort(), [200, 409]);
@@ -221,6 +230,8 @@ test("return review, inspection and resolution guard item ownership, quantities 
   assert.equal("inspectionNote" in final.supportRequests[0], false);
   assert.equal(await owner.orderStockRestoration.count({ where: { orderItemId: line, kind: "RETURN" } }), 1);
   await assert.rejects(owner.$executeRaw`TRUNCATE order_stock_restorations`, /append-only/);
+  assert.deepEqual(await notices(order.id), ["ORDER_CONFIRMED", "ORDER_DISPATCHED", "ORDER_DELIVERED",
+    "RETURN_APPROVED", "RETURN_RESOLVED"]);
 });
 
 test("rejection reopens fulfilment and old deliveries cannot start returns", async () => {
@@ -254,6 +265,7 @@ test("audit failure rolls back cancellation and a later checkout can race a vali
     assert.equal((await read(order.id, buyer)).status, "CONFIRMED");
     assert.equal(await stock(item.id), 1);
     assert.equal(await owner.orderStockRestoration.count({ where: { orderItemId: order.items[0].id } }), 0);
+    assert.deepEqual(await notices(order.id), ["ORDER_CONFIRMED"]);
   } finally { await owner.$executeRaw`ALTER TABLE admin_audit DROP CONSTRAINT test_order_rollback`; }
   const [cancelled] = await Promise.all([act(admin, order, "CANCEL", { note: "Synthetic cancellation" }), buy(second, item.id)]);
   assert.equal(cancelled.statusCode, 200, cancelled.body);

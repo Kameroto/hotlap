@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import type { EmailConfiguration } from "../src/jobs/email.js";
 import { Client } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { requireOrderTestDatabase } from "./order-test-database.js";
@@ -12,6 +12,11 @@ let runtime: typeof import("../src/lib/prisma.js").prisma;
 let runtimeProbe: Client;
 let exporter: Client;
 const deliveries = new Map<string, string>();
+let runJobs: typeof import("../src/jobs/notifications.js").runNotificationJobs;
+let worker: typeof runtime;
+const emailConfig: EmailConfiguration = { key: Buffer.alloc(32, 19), provider: { orderEmail: false,
+  async send(message) { if (message.resetUrl) deliveries.set(message.recipient, message.resetUrl); },
+} };
 
 before(async () => {
   await requireOrderTestDatabase();
@@ -41,12 +46,16 @@ before(async () => {
   owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: ownerUrl.href }) });
   ({ prisma: runtime } = await import("../src/lib/prisma.js"));
   const { buildApp } = await import("../src/app.js");
-  app = await buildApp({ passwordResetDelivery: async message => { deliveries.set(message.recipient, message.resetUrl); } });
+  const workerUrl = new URL(ownerUrl);
+  workerUrl.username = "hotlap_222_worker";
+  worker = new PrismaClient({ adapter: new PrismaPg({ connectionString: workerUrl.href }) });
+  ({ runNotificationJobs: runJobs } = await import("../src/jobs/notifications.js"));
+  app = await buildApp({ email: emailConfig });
 });
 
 after(async () => {
   try { await app?.close(); } finally {
-    await Promise.all([runtime?.$disconnect(), owner?.$disconnect(), runtimeProbe?.end(), exporter?.end()]);
+    await Promise.all([runtime?.$disconnect(), owner?.$disconnect(), runtimeProbe?.end(), exporter?.end(), worker?.$disconnect()]);
   }
 });
 
@@ -55,7 +64,7 @@ function denied(error: unknown) {
 }
 
 async function setPassword(email: string, password: string) {
-  for (let i = 0; i < 100 && !deliveries.has(email); i++) await delay(10);
+  await runJobs(worker, emailConfig);
   const link = deliveries.get(email);
   assert(link);
   deliveries.delete(email);

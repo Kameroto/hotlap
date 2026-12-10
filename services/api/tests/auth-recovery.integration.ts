@@ -3,17 +3,23 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { EmailConfiguration } from "../src/jobs/email.js";
 import { requireOrderTestDatabase } from "./order-test-database.js";
 
 let prisma: typeof import("../src/lib/prisma.js").prisma;
 let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
 const deliveries: { recipient: string; resetUrl: string }[] = [];
+let runJobs: typeof import("../src/jobs/notifications.js").runNotificationJobs;
+const email: EmailConfiguration = { key: Buffer.alloc(32, 13), provider: { orderEmail: false,
+  async send(message) { if (message.resetUrl) deliveries.push({ recipient: message.recipient, resetUrl: message.resetUrl }); },
+} };
 
 before(async () => {
   await requireOrderTestDatabase();
   ({ prisma } = await import("../src/lib/prisma.js"));
   const { buildApp } = await import("../src/app.js");
-  app = await buildApp({ passwordResetDelivery: async message => { deliveries.push(message); } });
+  ({ runNotificationJobs: runJobs } = await import("../src/jobs/notifications.js"));
+  app = await buildApp({ email });
 });
 after(async () => {
   try { await app?.close(); } finally { await prisma?.$disconnect(); }
@@ -57,6 +63,7 @@ async function register() {
 
 async function tokenFor(recipient: string, afterIndex: number) {
   for (let attempt = 0; attempt < 100; attempt++) {
+    await runJobs(prisma, email);
     const message = deliveries.slice(afterIndex).find(entry => entry.recipient === recipient);
     if (message) {
       const url = new URL(message.resetUrl);
