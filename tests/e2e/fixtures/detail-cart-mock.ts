@@ -70,6 +70,8 @@ export function identifyDetailMockRequest(
         headers.authorization === `Bearer ${accessToken}`) return 'merge';
   }
   if (method === 'POST' && url.pathname === '/api/v1/auth/refresh' && !headers.authorization) return 'auth';
+  if (method === 'GET' && url.pathname === '/api/v1/payment-options' && options.authenticated &&
+      browserOrigin && !headers.authorization) return 'payment-options';
   if (headers.authorization !== (options.authenticated ? `Bearer ${accessToken}` : undefined)) return;
   if (options.acceptanceInteraction === 'coupon' && options.authenticated && browserOrigin &&
       url.pathname === '/api/v1/cart/coupon') {

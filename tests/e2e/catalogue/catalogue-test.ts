@@ -318,6 +318,7 @@ export const test = base.extend<{ catalogueSafety: CatalogueSafety; detailCartOp
         const syntheticAuth = detailCart.auth().body;
         const result = detailMock === 'auth' ? detailCart.auth()
           : detailMock === 'cart' ? detailCart.cartRead()
+            : detailMock === 'payment-options' ? { status: 200, body: { online: false } }
             : detailMock === 'addresses' ? { status: 200, body: { addresses: [], totalAddresses: 0 } }
             : detailMock === 'order-list' ? { status: 200, body: { orders: [acceptanceOrder], totalOrders: 1 } }
             : detailMock === 'order-detail' ? { status: 200, body: { order: acceptanceOrder } }
