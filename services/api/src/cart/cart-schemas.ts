@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const addCartItemBodySchema =
   z.object({
+    variantId: z.uuid().optional(),
     productId: z
       .string()
       .uuid(
@@ -82,3 +83,4 @@ export type MergeCartBody =
   z.infer<
     typeof mergeCartBodySchema
   >;
+export const cartVariantQuerySchema = z.object({ variantId: z.uuid().optional() });

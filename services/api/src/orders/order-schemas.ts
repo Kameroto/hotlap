@@ -2,6 +2,7 @@ import { z } from "zod";
 import { applyCouponBodySchema } from "../cart/cart-schemas.js";
 
 export const directQuoteBodySchema = z.strictObject({
+  variantId: z.uuid().optional(),
   productId: z.uuid("A valid product ID is required."),
   quantity: z.number().int().min(1).max(2_147_483_647),
   couponCode: applyCouponBodySchema.shape.code.optional(),
@@ -72,10 +73,11 @@ export const deliveryAddressSchema =
 
 export const createOrderBodySchema =
   z.object({
+    cartQuoteToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     directPurchase: directQuoteBodySchema.extend({
       quoteToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     }).refine(
-      ({ quantity, couponCode, quoteToken }) => Boolean(quoteToken || (quantity === 1 && !couponCode)),
+      ({ quantity, couponCode, quoteToken, variantId }) => Boolean(quoteToken || (quantity === 1 && !couponCode && !variantId)),
       "Review a current direct checkout quote before placing the order.",
     )
       .optional(),
@@ -109,6 +111,9 @@ export const createOrderBodySchema =
       )
       .nullable()
       .optional(),
+  })
+  .refine(value => !value.directPurchase || !value.cartQuoteToken, {
+    message: "Use one checkout source.", path: ["cartQuoteToken"],
   })
   .refine(
     (value) =>

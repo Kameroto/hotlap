@@ -11,18 +11,22 @@ import {
 } from '../../../services/api/src/products/product-query-schema';
 import { catalogueCategories, catalogueProducts } from './catalogue-data';
 import { paginationCategories, paginationProducts } from './catalogue-pagination-data';
+import { themedCategories, themedProducts } from './themed-catalogue-data';
+import { variantProducts } from './catalogue-variant-data';
 import { detailCategories, detailProducts, slowDetailSlug, unavailableDetailSlug } from './catalogue-detail-data';
 
 const datasets = {
   default: { categories: catalogueCategories, products: catalogueProducts },
   'product-detail': { categories: detailCategories, products: detailProducts },
   pagination: { categories: paginationCategories, products: paginationProducts },
+  variants: { categories: paginationCategories, products: variantProducts },
+  themed: { categories: themedCategories, products: themedProducts },
 };
 
 export type CatalogueProfile = keyof typeof datasets;
 
 export function resolveCatalogueProfile(value: unknown = 'default'): CatalogueProfile {
-  if (value === 'default' || value === 'pagination' || value === 'product-detail') return value;
+  if (value === 'default' || value === 'pagination' || value === 'product-detail' || value === 'variants' || value === 'themed') return value;
   throw new Error('Invalid catalogue fixture profile');
 }
 
@@ -39,16 +43,28 @@ type Diagnostic = {
 
 function listProducts(query: ProductQuery, datasetProducts: readonly ProductListResponse['products'][number][]): ProductListResponse {
   const search = query.search?.toLowerCase();
-  const products = datasetProducts.filter(product =>
+  const scoped = datasetProducts.filter(product =>
     (!search || [product.name, product.brand, product.sku, product.shortDescription,
-      product.description].some(value => value.toLowerCase().includes(search))) &&
+      product.description, ...product.variants?.map(variant => variant.sku) ?? []].some(value => value.toLowerCase().includes(search))) &&
     (!query.category || product.category.slug === query.category) &&
     (!query.brand || product.brand.toLowerCase() === query.brand.toLowerCase()) &&
-    (query.minimumPrice === undefined || product.price >= query.minimumPrice) &&
-    (query.maximumPrice === undefined || product.price <= query.maximumPrice) &&
-    (query.inStock === undefined || (product.stockQuantity > 0) === query.inStock) &&
     (query.featured === undefined || product.isFeatured === query.featured),
   );
+  const offers = scoped.flatMap(product => product.hasVariants
+    ? (product.variants ?? []).map(variant => ({ ...product, price: variant.price, sku: variant.sku, images: variant.images,
+      stockQuantity: variant.stockQuantity, isInStock: variant.stockQuantity > 0, selectedVariantId: variant.id, variantColour: variant.colourName }))
+    : [product]);
+  const pricesMatch = (offer: typeof offers[number]) =>
+    (query.minimumPrice === undefined || offer.price >= query.minimumPrice) &&
+    (query.maximumPrice === undefined || offer.price <= query.maximumPrice);
+  const stockMatches = (offer: typeof offers[number]) => query.inStock === undefined || offer.isInStock === query.inStock;
+  const pricing = offers.filter(stockMatches).map(offer => offer.price);
+  const priced = offers.filter(pricesMatch);
+  const available = priced.filter(stockMatches)
+    .sort((a, b) => Number(b.isInStock) - Number(a.isInStock) || a.price - b.price || a.sku.localeCompare(b.sku));
+  const selected = new Map<string, typeof offers[number]>();
+  for (const offer of available) if (!selected.has(offer.id)) selected.set(offer.id, offer);
+  const products = [...selected.values()];
   products.sort((a, b) => {
     switch (query.sort) {
       case 'newest': return b.createdAt.localeCompare(a.createdAt);
@@ -69,6 +85,12 @@ function listProducts(query: ProductQuery, datasetProducts: readonly ProductList
       page: query.page, pageSize: query.pageSize, totalItems, totalPages,
       hasPreviousPage: query.page > 1, hasNextPage: query.page < totalPages,
     },
+    ...(datasetProducts === variantProducts ? { facets: {
+      minimumPrice: pricing.length ? Math.min(...pricing) : null,
+      maximumPrice: pricing.length ? Math.max(...pricing) : null,
+      inStock: new Set(priced.filter(offer => offer.isInStock).map(offer => offer.id)).size,
+      outOfStock: new Set(priced.filter(offer => !offer.isInStock).map(offer => offer.id)).size,
+    } } : {}),
     filters: {
       search: query.search ?? null, category: query.category ?? null,
       brand: query.brand ?? null, minimumPrice: query.minimumPrice ?? null,

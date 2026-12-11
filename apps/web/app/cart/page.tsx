@@ -1,7 +1,8 @@
 "use client";
 
-import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
+import { cartLineKey, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 import Link from "next/link";
+import { productDetailPath, productDisplayName } from "@/lib/product-variants";
 
 import {
   AlertTriangle,
@@ -357,7 +358,7 @@ export default function CartPage() {
                   {items.map((item) => {
                     const productIsPending =
                       pendingProductIds.includes(
-                        item.product.id,
+                        cartLineKey(item),
                       );
 
                     return (
@@ -370,7 +371,7 @@ export default function CartPage() {
                           runItemAction(
                             () =>
                               decreaseQuantity(
-                                item.product.id,
+                                cartLineKey(item),
                                 item.quantity,
                               ),
                             `${item.product.name} quantity updated.`,
@@ -381,7 +382,7 @@ export default function CartPage() {
                           runItemAction(
                             () =>
                               increaseQuantity(
-                                item.product.id,
+                                cartLineKey(item),
                                 item.quantity,
                               ),
                             `${item.product.name} quantity updated.`,
@@ -392,7 +393,7 @@ export default function CartPage() {
                           runItemAction(
                             () =>
                               setQuantity(
-                                item.product.id,
+                                cartLineKey(item),
                                 getCartUpdateLimit(item.product.stockQuantity),
                               ),
                             `${item.product.name} adjusted to available stock.`,
@@ -403,7 +404,7 @@ export default function CartPage() {
                           runItemAction(
                             () =>
                               removeItem(
-                                item.product.id,
+                                cartLineKey(item),
                               ),
                             `${item.product.name} removed from your cart.`,
                             "Unable to remove this item.",
@@ -561,8 +562,8 @@ function CartItemCard({
       className="grid gap-5 rounded-2xl border border-white/10 bg-[#101316] p-4 shadow-[0_16px_45px_rgba(0,0,0,0.2)] sm:grid-cols-[160px_minmax(0,1fr)] sm:p-5"
     >
       <Link
-        href={`/products/${product.slug}`}
-        aria-label={`View ${product.name}`}
+        href={productDetailPath(product.slug, item.variantId)}
+        aria-label={`View ${productDisplayName(product)}`}
         className="group aspect-[4/3] overflow-hidden rounded-xl border border-white/8 bg-[#0b0d0f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:aspect-square"
       >
         <ProductImage
@@ -582,11 +583,11 @@ function CartItemCard({
             </p>
 
             <Link
-              href={`/products/${product.slug}`}
+              href={productDetailPath(product.slug, item.variantId)}
               className="mt-2 inline-block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <h2 className="text-lg font-bold tracking-tight text-foreground transition-colors hover:text-primary motion-reduce:transition-none sm:text-xl">
-                {product.name}
+                {productDisplayName(product)}
               </h2>
             </Link>
 
@@ -606,7 +607,7 @@ function CartItemCard({
             variant="ghost"
             size="icon"
             disabled={controlsAreDisabled}
-            aria-label={`Remove ${product.name} from cart`}
+            aria-label={`Remove ${productDisplayName(product)} from cart`}
             aria-busy={isPending}
             onClick={() => {
               void onRemove();
@@ -670,8 +671,8 @@ function CartItemCard({
                 size="icon"
                 disabled={quantityControlsAreDisabled}
                 aria-label={item.quantity > MAX_CART_UPDATE_QUANTITY + 1
-                  ? `Reduce ${product.name} quantity to ${MAX_CART_UPDATE_QUANTITY}`
-                  : `Decrease ${product.name} quantity`}
+                  ? `Reduce ${productDisplayName(product)} quantity to ${MAX_CART_UPDATE_QUANTITY}`
+                  : `Decrease ${productDisplayName(product)} quantity`}
                 onClick={() => {
                   void onDecrease();
                 }}
@@ -682,7 +683,7 @@ function CartItemCard({
 
               <span
                 aria-live="polite"
-                aria-label={`${product.name} quantity ${item.quantity}`}
+                aria-label={`${productDisplayName(product)} quantity ${item.quantity}`}
                 className="min-w-11 text-center text-sm font-bold text-foreground"
               >
                 {item.quantity}
@@ -696,7 +697,7 @@ function CartItemCard({
                   quantityControlsAreDisabled ||
                   item.quantity >= getCartUpdateLimit(product.stockQuantity)
                 }
-                aria-label={`Increase ${product.name} quantity`}
+                aria-label={`Increase ${productDisplayName(product)} quantity`}
                 onClick={() => {
                   void onIncrease();
                 }}

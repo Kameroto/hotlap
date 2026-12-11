@@ -1,0 +1,334 @@
+.carousel {
+  position: relative;
+  isolation: isolate;
+  color: white;
+  background: #090d12;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: clamp(30rem, 69svh, 37rem);
+  overflow: hidden;
+  overflow: clip;
+  touch-action: pan-y pinch-zoom;
+}
+
+.slide {
+  grid-area: 1 / 1;
+  position: relative;
+  display: grid;
+  align-items: end;
+  min-inline-size: 0;
+  padding: clamp(12rem, 32svh, 16rem) clamp(3.5rem, 8vw, 4.75rem) 4.5rem;
+  background: radial-gradient(ellipse at 75% 30%, #593c32, #15212d 47%, #090d12 82%);
+}
+
+.slide[data-slide-state="inactive"] {
+  visibility: hidden;
+}
+
+.slide[data-slide-state="entering"] {
+  animation: slide-in 600ms var(--hotlap-ease) both;
+}
+
+.slide[data-slide-state="leaving"] {
+  animation: slide-out 600ms var(--hotlap-ease) both;
+}
+
+@keyframes slide-in {
+  from { transform: translateX(var(--slide-enter)); }
+  to { transform: translateX(0); }
+}
+
+@keyframes slide-out {
+  from { transform: translateX(0); }
+  to {
+    transform: translateX(var(--slide-exit));
+    visibility: hidden;
+  }
+}
+
+.artworkFrame {
+  position: absolute;
+  inset: 0;
+}
+
+.artwork {
+  object-fit: cover;
+  object-position: var(--artwork-mobile-position, var(--artwork-position, center));
+}
+
+.shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgb(6 9 13 / 28%), transparent 23%, rgb(6 9 13 / 58%) 51%, #06090df5),
+    linear-gradient(90deg, rgb(6 9 13 / 24%), transparent);
+}
+
+@media (max-width: 47.999rem) {
+  .slide[data-dedicated-artwork] .artworkFrame {
+    block-size: clamp(13rem, 41vw, 19rem);
+  }
+
+  .slide[data-dedicated-artwork] .shade {
+    background: linear-gradient(180deg, rgb(6 9 13 / 42%), transparent 4rem, #090d12 100%);
+    block-size: clamp(13rem, 41vw, 19rem);
+  }
+}
+
+.credit {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: clamp(0.85rem, 2.4vw, 2.5rem);
+  color: #f1f1f0;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  text-shadow: 0 1px 6px #000, 0 1px 3px #000;
+}
+
+.copy {
+  position: relative;
+  min-inline-size: 0;
+  max-inline-size: 40rem;
+  overflow-wrap: anywhere;
+}
+
+.wordmark {
+  inline-size: fit-content;
+  color: white;
+  font: italic 700 clamp(1.4rem, 2vw, 2.05rem) / 1 var(--font-tomorrow), sans-serif;
+  letter-spacing: -0.075em;
+}
+
+.accent {
+  color: var(--primary);
+}
+
+.eyebrow {
+  margin-block-start: clamp(1rem, 2vw, 1.65rem);
+  color: #ededec;
+  font-size: clamp(0.675rem, 1.1vw, 0.8rem);
+  font-weight: 650;
+  line-height: 1.55;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin-block-start: 0.55rem;
+  color: white;
+  font-size: clamp(2rem, 6vw, 4rem);
+  font-weight: 800;
+  line-height: 0.99;
+  letter-spacing: -0.052em;
+  text-wrap: wrap;
+  text-transform: uppercase;
+}
+
+.price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.85rem;
+  margin-block-start: clamp(0.85rem, 1.6vw, 1.4rem);
+}
+
+.price strong {
+  color: white;
+  font-size: clamp(1.45rem, 2.6vw, 2.45rem);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+
+.price del {
+  color: #dedede;
+  font-size: clamp(0.925rem, 1.35vw, 1.25rem);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin-block-start: clamp(0.85rem, 2.2vw, 1.65rem);
+}
+
+.primary {
+  min-block-size: 3.125rem;
+  min-inline-size: 9rem;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding-block: 0.5rem;
+  white-space: normal;
+  text-align: center;
+}
+
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  color: white;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-color: #ffffff85;
+  text-underline-offset: 0.25em;
+}
+
+.secondary:hover {
+  text-decoration-color: white;
+}
+
+.control {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  border-radius: 50%;
+  background: rgb(9 13 18 / 66%);
+  backdrop-filter: blur(10px);
+  color: white;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.control:hover {
+  background-color: rgb(9 13 18 / 88%);
+}
+
+.control svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.arrow {
+  inset-block-start: 50%;
+  translate: 0 -50%;
+}
+
+.previous {
+  inset-inline-start: clamp(0.5rem, 1.15vw, 1.15rem);
+}
+
+.next,
+.rotation {
+  inset-inline-end: clamp(0.5rem, 1.15vw, 1.15rem);
+}
+
+.rotation {
+  inset-block-end: 0.6rem;
+}
+
+.rotation svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.pagination {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: 0.6rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  display: flex;
+  color: white;
+}
+
+.pagination button {
+  display: grid;
+  place-items: center;
+  inline-size: 2.125rem;
+  block-size: 2.75rem;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.pagination button span {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: #ffffff94;
+}
+
+.pagination button:hover span {
+  background: white;
+}
+
+.pagination button[aria-current="true"] span {
+  background: var(--primary);
+  outline: 1px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.control:focus-visible,
+.pagination button:focus-visible,
+.secondary:focus-visible,
+.primary:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+@media (min-width: 48rem) {
+  .stage {
+    min-block-size: max(27rem, calc(100vw * 5 / 12));
+  }
+
+  .slide {
+    align-items: center;
+    padding: 3rem clamp(4.5rem, 7.5vw, 11rem) 4.25rem;
+  }
+
+  .artwork {
+    object-position: var(--artwork-position, center);
+  }
+
+  .shade {
+    background:
+      linear-gradient(90deg, rgb(6 9 13 / 82%), rgb(6 9 13 / 48%) 41%, transparent 76%),
+      linear-gradient(0deg, rgb(6 9 13 / 60%), transparent 33%);
+  }
+
+  .copy {
+    max-inline-size: min(51%, 51rem);
+  }
+
+  .title {
+    font-size: clamp(2.6rem, 4.85vw, 6.5rem);
+  }
+
+  .arrow {
+    inline-size: clamp(2.75rem, 3.6vw, 3.5rem);
+    block-size: clamp(2.75rem, 3.6vw, 3.5rem);
+  }
+
+  .arrow svg {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+  }
+
+  .pagination,
+  .rotation {
+    inset-block-end: clamp(0.75rem, 1.35vw, 1.35rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotation {
+    display: none;
+  }
+
+  .control,
+  .slide[data-slide-state] {
+    animation: none;
+    transition: none;
+  }
+
+  .slide[data-slide-state="leaving"] {
+    visibility: hidden;
+  }
+}

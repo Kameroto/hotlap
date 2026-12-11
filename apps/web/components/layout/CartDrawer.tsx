@@ -1,7 +1,8 @@
 "use client";
 
-import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
+import { cartLineKey, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 import Link from "next/link";
+import { productDetailPath, productDisplayName } from "@/lib/product-variants";
 
 import {
   AlertTriangle,
@@ -248,7 +249,7 @@ export default function CartDrawer({
                 key={item.id}
                 item={item}
                 isPending={pendingProductIds.includes(
-                  item.product.id,
+                  cartLineKey(item),
                 )}
                 globalOperationIsPending={
                   cartHasGlobalOperation
@@ -258,7 +259,7 @@ export default function CartDrawer({
                   runItemAction(
                     () =>
                       decreaseQuantity(
-                        item.product.id,
+                        cartLineKey(item),
                         item.quantity,
                       ),
                     "Unable to decrease this quantity.",
@@ -268,7 +269,7 @@ export default function CartDrawer({
                   runItemAction(
                     () =>
                       increaseQuantity(
-                        item.product.id,
+                        cartLineKey(item),
                         item.quantity,
                       ),
                     "Unable to increase this quantity.",
@@ -278,7 +279,7 @@ export default function CartDrawer({
                   runItemAction(
                     () =>
                       removeItem(
-                        item.product.id,
+                        cartLineKey(item),
                       ),
                     "Unable to remove this item.",
                   )
@@ -344,9 +345,9 @@ function CartDrawerItem({
     >
       <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-3.5 sm:grid-cols-[88px_minmax(0,1fr)]">
         <Link
-          href={`/products/${product.slug}`}
+          href={productDetailPath(product.slug, item.variantId)}
           onClick={onNavigate}
-          aria-label={`View ${product.name}`}
+          aria-label={`View ${productDisplayName(product)}`}
           className="group aspect-square overflow-hidden rounded-xl border border-white/8 bg-[#080a0c] outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
         >
           <ProductImage
@@ -367,12 +368,12 @@ function CartDrawerItem({
               </p>
 
               <Link
-                href={`/products/${product.slug}`}
+                href={productDetailPath(product.slug, item.variantId)}
                 onClick={onNavigate}
                 className="mt-1 block rounded-sm font-semibold leading-snug text-foreground outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none"
               >
                 <span className="line-clamp-2">
-                  {product.name}
+                  {productDisplayName(product)}
                 </span>
               </Link>
             </div>
@@ -387,7 +388,7 @@ function CartDrawerItem({
               onClick={() => {
                 void onRemove();
               }}
-              aria-label={`Remove ${product.name} from cart`}
+              aria-label={`Remove ${productDisplayName(product)} from cart`}
               className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               {isPending ? (
@@ -437,15 +438,15 @@ function CartDrawerItem({
                 void onDecrease();
               }}
               aria-label={item.quantity > MAX_CART_UPDATE_QUANTITY + 1
-                  ? `Reduce ${product.name} quantity to ${MAX_CART_UPDATE_QUANTITY}`
-                  : `Decrease ${product.name} quantity`}
+                  ? `Reduce ${productDisplayName(product)} quantity to ${MAX_CART_UPDATE_QUANTITY}`
+                  : `Decrease ${productDisplayName(product)} quantity`}
             >
               <Minus className="size-3.5" />
             </Button>
 
             <span
               aria-live="polite"
-              aria-label={`${product.name} quantity ${item.quantity}`}
+              aria-label={`${productDisplayName(product)} quantity ${item.quantity}`}
               className="min-w-9 text-center text-sm font-semibold"
             >
               {item.quantity}
@@ -463,7 +464,7 @@ function CartDrawerItem({
               onClick={() => {
                 void onIncrease();
               }}
-              aria-label={`Increase ${product.name} quantity`}
+              aria-label={`Increase ${productDisplayName(product)} quantity`}
             >
               <Plus className="size-3.5" />
             </Button>

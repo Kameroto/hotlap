@@ -36,6 +36,8 @@ export type OrderItem = {
   productSlug: string;
   currentProductSlug?: string | null;
   sku: string;
+  variantId?: string | null;
+  variantColour?: string | null;
   quantity: number;
   unitPrice: number;
   lineTotal: number;
@@ -139,6 +141,7 @@ export type OrderDetailsResponse = {
 };
 
 export type CreateOrderRequest = {
+  cartQuoteToken?: string;
   directPurchase?: DirectQuoteRequest & { quoteToken?: string };
 
   addressId?: string | null;
@@ -165,6 +168,7 @@ export type CreateOrderRequest = {
 
 export type DirectQuoteRequest = {
   productId: string;
+  variantId?: string | undefined;
   quantity: number;
   couponCode?: string;
 };

@@ -118,6 +118,7 @@ export type CartCoupon = {
 
 export type ServerCartItem = {
   id: string;
+  variantId?: string | null;
   quantity: number;
   lineTotal: number;
   isPurchasable: boolean;
@@ -129,6 +130,7 @@ export type ServerCart = {
   items: ServerCartItem[];
   totalQuantity: number;
   subtotal: number;
+  checkoutQuoteToken?: string;
   discountAmount: number;
   totalBeforeShipping: number;
   coupon: CartCoupon | null;
@@ -137,6 +139,7 @@ export type ServerCart = {
 
 export type AddCartItemRequest = {
   productId: string;
+  variantId?: string;
   quantity: number;
 };
 

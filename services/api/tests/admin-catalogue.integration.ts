@@ -225,3 +225,43 @@ test("checkout races manual inventory and retains order snapshots across catalog
   assert.equal((await readOrder()).currentProductSlug, null);
   assert.equal((await owner.orderItem.findFirstOrThrow({ where: { orderId } })).productId, item.id);
 });
+
+test("variant catalogue checks revisions, shared SKUs, authorization and transactional stock auditing", async () => {
+  const [operator, staff, item, occupied] = await Promise.all([actor("ADMIN"), actor("STAFF"), fixture(0), fixture(3)]);
+  const fields = { sku: `${item.sku}-BLUE`, colourName: "Blue", colourHex: "#2855b5", priceOverride: "700",
+    images: [], updatedAt: item.updatedAt.toISOString() };
+  const path = `products/${item.id}/variants`;
+  assert.equal((await admin("POST", path, staff, fields)).statusCode, 403);
+  assert.equal((await admin("POST", path, operator, { ...fields, sku: item.sku })).statusCode, 409);
+  assert.equal((await admin("POST", `products/${occupied.id}/variants`, operator,
+    { ...fields, updatedAt: occupied.updatedAt.toISOString() })).statusCode, 409);
+  const created = await admin("POST", path, operator, fields);
+  assert.equal(created.statusCode, 201, created.body);
+  assert.equal((await auditOf(created)).action, "catalogue.variant.create");
+  const variant = created.json();
+  assert.equal(variant.stockQuantity, 0);
+  assert.equal(variant.colourHex, "#2855B5");
+  assert.equal((await admin("POST", path, operator, fields)).statusCode, 409);
+  assert.equal((await admin("POST", "products", operator, { ...productFields(item.categoryId), sku: variant.sku })).statusCode, 409);
+  const variantPath = `${path}/${variant.id}`;
+  const adjustment = { delta: 3, expectedQuantity: 0, updatedAt: variant.updatedAt, reason: "Synthetic count" };
+  await owner.$executeRaw`ALTER TABLE admin_audit ADD CONSTRAINT test_variant_stock_audit
+    CHECK (action <> 'inventory.adjust' OR outcome <> 'SUCCEEDED') NOT VALID`;
+  try {
+    assert.equal((await admin("POST", `${variantPath}/stock-adjustments`, staff, adjustment)).statusCode, 500);
+    assert.equal((await owner.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).stockQuantity, 0);
+    assert.equal(await owner.inventoryAdjustment.count({ where: { variantId: variant.id } }), 0);
+  } finally { await owner.$executeRaw`ALTER TABLE admin_audit DROP CONSTRAINT test_variant_stock_audit`; }
+  const adjusted = await admin("POST", `${variantPath}/stock-adjustments`, staff, adjustment);
+  assert.equal(adjusted.statusCode, 200, adjusted.body);
+  assert.equal(adjusted.json().variantId, variant.id);
+  assert.equal((await admin("PUT", variantPath, operator, { ...fields, updatedAt: variant.updatedAt })).statusCode, 409);
+  const current = await owner.productVariant.findUniqueOrThrow({ where: { id: variant.id } });
+  const edited = await admin("PUT", variantPath, operator, { ...fields, priceOverride: null, updatedAt: current.updatedAt.toISOString() });
+  assert.equal(edited.statusCode, 200, edited.body);
+  const fresh = await owner.productVariant.findUniqueOrThrow({ where: { id: variant.id } });
+  assert.equal((await admin("PATCH", `${variantPath}/status`, operator, { active: false, updatedAt: fresh.updatedAt.toISOString() })).statusCode, 200);
+  const detail = (await admin("GET", `products/${item.id}`, staff)).json();
+  assert.deepEqual([detail.product.stockQuantity, detail.variants[0].stockQuantity, detail.variants[0].isActive,
+    detail.variants[0].priceOverride], [0, 3, false, null]);
+});

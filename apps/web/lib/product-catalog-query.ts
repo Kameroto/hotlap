@@ -104,10 +104,21 @@ function parseSort(
   return DEFAULT_PRODUCT_SORT;
 }
 
+export function parseCataloguePrice(value: SearchParamValue): number | undefined {
+  const text = getFirstValue(value)?.trim();
+  return text && /^\d{1,10}(?:\.\d{1,2})?$/.test(text) ? Number(text) : undefined;
+}
+
 export function parseProductCatalogueQuery(
   searchParams: ProductSearchParams,
 ): ProductCatalogueQuery {
+  const minimumPrice = parseCataloguePrice(searchParams.minimumPrice);
+  const maximumPrice = parseCataloguePrice(searchParams.maximumPrice);
+  const availability = getFirstValue(searchParams.inStock);
   return {
+    ...(minimumPrice === undefined ? {} : { minimumPrice }),
+    ...(maximumPrice === undefined || (minimumPrice !== undefined && maximumPrice < minimumPrice) ? {} : { maximumPrice }),
+    ...(availability === "true" || availability === "false" ? { inStock: availability === "true" } : {}),
     search:
       normalizeOptionalValue(
         searchParams.search,
@@ -142,6 +153,9 @@ export function productCatalogueQueryIsCanonical(
       "category",
       "sort",
       "page",
+      "minimumPrice",
+      "maximumPrice",
+      "inStock",
     ]);
 
   if (
@@ -161,6 +175,9 @@ export function productCatalogueQueryIsCanonical(
     string,
     string | undefined
   > = {
+    minimumPrice: query.minimumPrice?.toString(),
+    maximumPrice: query.maximumPrice?.toString(),
+    inStock: query.inStock?.toString(),
     search:
       query.search,
 
@@ -210,6 +227,9 @@ export function buildProductCatalogueUrl({
   category,
   sort,
   page,
+  minimumPrice,
+  maximumPrice,
+  inStock,
 }: ProductCatalogueQuery): string {
   const searchParams =
     new URLSearchParams();
@@ -249,6 +269,10 @@ export function buildProductCatalogueUrl({
       String(page),
     );
   }
+
+  if (minimumPrice !== undefined) searchParams.set("minimumPrice", String(minimumPrice));
+  if (maximumPrice !== undefined) searchParams.set("maximumPrice", String(maximumPrice));
+  if (inStock !== undefined) searchParams.set("inStock", String(inStock));
 
   const queryString =
     searchParams.toString();

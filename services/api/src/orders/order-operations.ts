@@ -1,3 +1,5 @@
+import { isDatabaseConflict } from "../utils/database-error.js";
+import { changeStock, compareStockIdentity } from "../products/product-variants.js";
 import { randomUUID } from "node:crypto";
 import { enqueueOrderEmail } from "../jobs/outbox.js";
 import { may, type Permission } from "../admin/security.js";
@@ -5,7 +7,6 @@ import { Prisma, type OrderSupportKind, type UserRole } from "../generated/prism
 import { ApiError } from "../utils/api-error.js";
 import type { CustomerRequest, OperatorAction } from "./order-operation-schemas.js";
 
-const maxStock = 2_147_483_647;
 const returnWindow = 14 * 24 * 60 * 60 * 1000;
 
 export const operationsRelations = {
@@ -20,7 +21,7 @@ type OperationalOrder = Prisma.OrderGetPayload<{ include: typeof operationRelati
 type SupportRequest = OperationalOrder["supportRequests"][number];
 type Tx = Prisma.TransactionClient;
 type Action = OperatorAction["action"];
-type StockLine = { id: string; productId: string | null; quantity: number };
+type StockLine = { id: string; productId: string | null; variantId: string | null; quantity: number };
 type Actor = { id: string; correlationId: string };
 
 const actionPermissions = {
@@ -39,8 +40,7 @@ export const operationConflict = (message: string) => new ApiError({ statusCode:
 const unavailable = () => operationConflict("This action is unavailable for the current order or request status.");
 
 export function knownOperationError(error: unknown) {
-  if (error instanceof Prisma.PrismaClientKnownRequestError &&
-      (error.code === "P2034" || ["40001", "40P01"].includes(String(error.meta?.code)))) {
+  if (isDatabaseConflict(error)) {
     return operationConflict("The order or stock changed concurrently. Reload before trying again.");
   }
   return error;
@@ -179,18 +179,13 @@ export async function requestOrderSupport(tx: Tx, orderId: string, userId: strin
 }
 
 async function restoreStock(tx: Tx, lines: StockLine[], kind: OrderSupportKind, actor: Actor) {
-  // Shared product rows are acquired in a consistent order across restorations.
-  for (const line of lines.toSorted((a, b) => (a.productId ?? "").localeCompare(b.productId ?? "") || a.id.localeCompare(b.id))) {
-    if (!line.productId || line.quantity <= 0) continue;
-    const [updated] = await tx.$queryRaw<{ stockQuantity: number }[]>`
-      UPDATE products SET "stockQuantity" = "stockQuantity" + ${line.quantity}::integer,
-        "updatedAt" = GREATEST(CURRENT_TIMESTAMP, "updatedAt" + interval '1 millisecond')
-      WHERE id = ${line.productId} AND "stockQuantity" <= ${maxStock - line.quantity}
-      RETURNING "stockQuantity"
-    `;
-    if (!updated) throw operationConflict("The stock restoration exceeds the supported inventory range.");
-    await tx.orderStockRestoration.createMany({ data: { orderItemId: line.id, productId: line.productId, kind,
-      quantity: line.quantity, previous: updated.stockQuantity - line.quantity, resulting: updated.stockQuantity,
+  const restockable = lines.flatMap(line =>
+    line.productId && line.quantity > 0 ? [{ ...line, productId: line.productId }] : []);
+  for (const line of restockable.toSorted(compareStockIdentity)) {
+    const resulting = await changeStock(tx, line, line.quantity);
+    if (resulting === undefined) throw operationConflict("The stock restoration exceeds the supported inventory range.");
+    await tx.orderStockRestoration.createMany({ data: { orderItemId: line.id, productId: line.productId,
+      variantId: line.variantId, kind, quantity: line.quantity, previous: resulting - line.quantity, resulting,
       actor: actor.id, correlationId: actor.correlationId } });
   }
 }

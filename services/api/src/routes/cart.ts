@@ -8,6 +8,7 @@ import { resolveCartContext } from "../cart/cart-context.js";
 
 import {
   addCartItemBodySchema,
+  cartVariantQuerySchema,
   applyCouponBodySchema,
   mergeCartBodySchema,
   productIdParamsSchema,
@@ -30,6 +31,14 @@ import {
 } from "../cart/cart-service.js";
 
 import { ApiError } from "../utils/api-error.js";
+
+function readVariantQuery(query: unknown) {
+  const result = cartVariantQuerySchema.safeParse(query);
+  if (!result.success) throw new ApiError({
+    statusCode: 400, code: "INVALID_CART_VARIANT", message: "The variant ID is invalid.",
+  });
+  return result.data.variantId;
+}
 
 export const cartRoutes: FastifyPluginAsync =
   async (app) => {
@@ -82,9 +91,8 @@ export const cartRoutes: FastifyPluginAsync =
             cartId:
               context.cartId,
 
-            productId:
-              parsedBody.data
-                .productId,
+            productId: parsedBody.data.productId,
+            variantId: parsedBody.data.variantId,
 
             quantity:
               parsedBody.data
@@ -136,9 +144,8 @@ export const cartRoutes: FastifyPluginAsync =
           cartId:
             context.cartId,
 
-          productId:
-            parsedParams.data
-              .productId,
+          productId: parsedParams.data.productId,
+          variantId: readVariantQuery(request.query),
 
           quantity:
             parsedBody.data
@@ -177,9 +184,8 @@ export const cartRoutes: FastifyPluginAsync =
           cartId:
             context.cartId,
 
-          productId:
-            parsedParams.data
-              .productId,
+          productId: parsedParams.data.productId,
+          variantId: readVariantQuery(request.query),
         });
       },
     );

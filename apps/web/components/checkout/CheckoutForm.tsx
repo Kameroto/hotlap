@@ -1,5 +1,6 @@
 "use client";
 
+import { directCheckoutPath } from "@/lib/product-variants";
 import Link from "next/link";
 import {
   useRouter,
@@ -150,7 +151,7 @@ type AddressLoadStatus =
   | "loaded"
   | "error";
 
-type DirectQuoteSelection = Omit<DirectQuoteRequest, "productId">;
+type DirectQuoteSelection = Omit<DirectQuoteRequest, "productId" | "variantId">;
 
 type DirectQuoteResult = {
   selection: DirectQuoteSelection;
@@ -267,6 +268,7 @@ export default function CheckoutForm({
 
   const userId = authStatus === "authenticated" ? user?.id : undefined;
   const directProductId = directCheckoutRequested ? directProduct?.id : undefined;
+  const directVariantId = directProduct?.selectedVariantId ?? undefined;
   const [directSelection, setDirectSelection] = useState<DirectQuoteSelection>({ quantity: 1 });
   const [directResult, setDirectResult] = useState<DirectQuoteResult | null>(null);
   const quoteChangeIsInFlight = useRef(false);
@@ -274,7 +276,9 @@ export default function CheckoutForm({
   const directAttemptIsReady = Boolean(userId && directAttemptState?.userId === userId);
   const pendingDirectAttempt = directAttemptIsReady ? directAttemptState?.attempt ?? null : null;
   const pendingDirect = pendingDirectAttempt?.direct;
-  const pendingForAnotherProduct = Boolean(pendingDirect && pendingDirect.purchase.productId !== directProductId);
+  const pendingForAnotherProduct = Boolean(pendingDirect && (
+    pendingDirect.purchase.productId !== directProductId || pendingDirect.purchase.variantId !== directVariantId
+  ));
 
   useEffect(() => {
     if (!userId || !directProductId) return;
@@ -294,7 +298,7 @@ export default function CheckoutForm({
   useEffect(() => {
     if (!userId || !directProductId || !directAttemptIsReady || pendingDirectAttempt) return;
     const controller = new AbortController();
-    void getDirectCheckoutQuote({ productId: directProductId, ...directSelection }, controller.signal)
+    void getDirectCheckoutQuote({ productId: directProductId, variantId: directVariantId, ...directSelection }, controller.signal)
       .then((quote) => {
         if (!controller.signal.aborted) setDirectResult({ selection: directSelection, userId, quote });
       })
@@ -311,7 +315,7 @@ export default function CheckoutForm({
       controller.abort();
       quoteChangeIsInFlight.current = false;
     };
-  }, [directProductId, directSelection, userId, directAttemptIsReady, pendingDirectAttempt]);
+  }, [directProductId, directVariantId, directSelection, userId, directAttemptIsReady, pendingDirectAttempt]);
 
   const submissionFeedbackReference =
     useRef<HTMLDivElement>(null);
@@ -566,7 +570,7 @@ export default function CheckoutForm({
     const loginDestination =
       directCheckoutIsValid
         ? `/login?next=${encodeURIComponent(
-            `/checkout?buyNow=${directProduct.slug}`,
+            directCheckoutPath(directProduct.slug, directVariantId),
           )}`
         : "/login?next=%2Fcheckout";
 
@@ -772,7 +776,8 @@ export default function CheckoutForm({
   const checkoutPaymentMethod = pendingDirect && !pendingForAnotherProduct ? pendingDirect.paymentMethod : paymentMethod;
 
   const checkoutItems: ServerCartItem[] = directCheckoutIsValid ? [{
-    id: `direct-${directProduct.id}`,
+    id: `direct-${directVariantId ?? directProduct.id}`,
+    variantId: directVariantId ?? null,
     quantity: directQuantity,
     lineTotal: directQuote?.subtotal ?? 0,
     isPurchasable: directStock > 0,
@@ -844,12 +849,12 @@ export default function CheckoutForm({
         if (!directAttemptIsReady || quoteChangeIsInFlight.current || pendingForAnotherProduct) return;
         if (pending) {
           // A replay must reach the existing claim even if that order consumed the remaining stock.
-          purchase = resumedDirect?.purchase ?? { productId: directProduct.id, quantity: 1 };
+          purchase = resumedDirect?.purchase ?? { productId: directProduct.id, variantId: directVariantId, quantity: 1 };
         } else {
           if (!currentDirectQuote || directStock <= 0 || currentDirectQuote.coupon?.isValid === false) return;
           const selection = { quantity: currentDirectQuote.quantity, couponCode: directSelection.couponCode };
           try {
-            reviewedQuote = await getDirectCheckoutQuote({ productId: directProduct.id, ...selection });
+            reviewedQuote = await getDirectCheckoutQuote({ productId: directProduct.id, variantId: directVariantId, ...selection });
           } catch (error) {
             setDirectResult({
               selection: directSelection, userId: user.id,
@@ -868,13 +873,15 @@ export default function CheckoutForm({
               message: "Stock or pricing changed. Review the updated order summary before placing your order.",
             });
           }
-          purchase = { productId: directProduct.id, ...selection, quoteToken: reviewedQuote.quoteToken };
+          purchase = { productId: directProduct.id, variantId: directVariantId, ...selection, quoteToken: reviewedQuote.quoteToken };
         }
       }
 
       const usesSavedAddress = values.addressMode === "saved" && values.addressId !== null;
+      const cartQuoteToken = directCheckoutIsValid ? undefined : pending ? pending.cartQuoteToken : cart?.checkoutQuoteToken;
       const request: CreateOrderRequest = {
         directPurchase: purchase,
+        ...(cartQuoteToken ? { cartQuoteToken } : {}),
 
         addressId: usesSavedAddress
           ? values.addressId
@@ -931,6 +938,7 @@ export default function CheckoutForm({
       const attempt: CheckoutAttempt = pending ?? {
         key: crypto.randomUUID(),
         fingerprint,
+        ...(cartQuoteToken ? { cartQuoteToken } : {}),
         direct: purchase && reviewedQuote ? {
           purchase, quote: reviewedQuote, shippingMethod: request.shippingMethod, paymentMethod: request.paymentMethod,
         } : undefined,
@@ -1001,7 +1009,7 @@ export default function CheckoutForm({
       if (attemptWasSent && error instanceof ApiClientError && (
         [
           "DELIVERY_ADDRESS_REQUIRED", "ADDRESS_NOT_FOUND", "EMPTY_CART",
-          "INSUFFICIENT_STOCK", "PRODUCT_UNAVAILABLE", "CART_COUPON_INVALID",
+          "INSUFFICIENT_STOCK", "PRODUCT_UNAVAILABLE", "CART_COUPON_INVALID", "CART_QUOTE_CHANGED",
           "DIRECT_COUPON_INVALID", "DIRECT_QUOTE_CHANGED", "DIRECT_TOTAL_OUT_OF_RANGE",
         ].includes(error.code) ||
         (startedNewAttempt && [
@@ -1015,6 +1023,9 @@ export default function CheckoutForm({
           setDirectAttemptState({ userId: user.id, attempt: null });
           setDirectSelection({ quantity: directQuantity, couponCode: pendingDirect?.purchase.couponCode ?? directSelection.couponCode });
           setValue("confirmOrderDetails", false);
+        } else if (error.code === "CART_QUOTE_CHANGED") {
+          setValue("confirmOrderDetails", false);
+          void refreshCart().catch(() => {});
         }
       }
 

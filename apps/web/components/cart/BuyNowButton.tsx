@@ -3,10 +3,12 @@
 import { ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
+import { directCheckoutPath } from "@/lib/product-variants";
 import { Button } from "@/components/ui/button";
 
 type BuyNowButtonProps = {
   productSlug: string;
+  variantId?: string | null | undefined;
   productName: string;
   stockQuantity: number;
   className?: string;
@@ -15,6 +17,7 @@ type BuyNowButtonProps = {
 
 export default function BuyNowButton({
   productSlug,
+  variantId,
   productName,
   stockQuantity,
   className,
@@ -30,7 +33,7 @@ export default function BuyNowButton({
       size={size}
       disabled={soldOut || isOpening}
       aria-busy={isOpening}
-      onClick={() => startTransition(() => router.push(`/checkout?buyNow=${encodeURIComponent(productSlug)}`))}
+      onClick={() => startTransition(() => router.push(directCheckoutPath(productSlug, variantId)))}
       aria-label={`Buy ${productName} now`}
       className={className}
     >

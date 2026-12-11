@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import Link from "next/link";
+import { productDetailPath } from "@/lib/product-variants";
 
 import {
   useParams,
@@ -538,7 +539,7 @@ function OrderProductLine({
   const productContent = (
     <>
       <span className="break-words font-bold text-foreground transition-colors group-hover:text-primary motion-reduce:transition-none">
-        {item.productName}
+        {item.productName}{item.variantColour && ` · ${item.variantColour}`}
       </span>
       <span className="mt-2 block break-all text-sm text-muted-foreground">
         SKU: {item.sku}
@@ -558,7 +559,7 @@ function OrderProductLine({
       <div className="min-w-0">
         {item.productId ? (
           <Link
-            href={`/products/${item.currentProductSlug ?? item.productSlug}`}
+            href={productDetailPath(item.currentProductSlug ?? item.productSlug, item.variantId)}
             className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             {productContent}

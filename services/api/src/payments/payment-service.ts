@@ -1,3 +1,4 @@
+import { changeStock, compareStockIdentity } from "../products/product-variants.js";
 import { randomUUID } from "node:crypto";
 import type { PaymentIntent, Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { enqueueOrderEmail } from "../jobs/outbox.js";
@@ -32,12 +33,17 @@ async function releaseReservation(tx: PaymentTx, orderId: string, now: Date) {
   const order = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
     select: { status: true, paymentStatus: true, couponId: true,
-      items: { select: { productId: true, quantity: true }, orderBy: { productId: "asc" } } },
+      items: { select: { productId: true, variantId: true, quantity: true } } },
   });
   if (order.status !== "PENDING" || order.paymentStatus !== "PENDING") throw new Error("Invalid reservation state.");
-  for (const line of order.items) {
+  const lines = order.items.map(line => {
     if (!line.productId) throw new Error("Reserved product is missing.");
-    await tx.product.update({ where: { id: line.productId }, data: { stockQuantity: { increment: line.quantity } }, select: { id: true } });
+    return { ...line, productId: line.productId };
+  });
+  for (const line of lines.toSorted(compareStockIdentity)) {
+    if (await changeStock(tx, line, line.quantity) === undefined) {
+      throw new Error("Reserved stock could not be restored.");
+    }
   }
   if (order.couponId) {
     await tx.coupon.update({ where: { id: order.couponId, usageCount: { gt: 0 } }, data: { usageCount: { decrement: 1 } }, select: { id: true } });

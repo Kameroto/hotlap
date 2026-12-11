@@ -1,12 +1,14 @@
+import { createHash } from "node:crypto";
 import {
   DiscountType,
-  ProductStatus,
   type Prisma,
 } from "../generated/prisma/client.js";
 
 import { prisma } from "../lib/prisma.js";
 import { amountMinor } from "../payments/money.js";
 import { toProductResponse } from "../products/product-response.js";
+import { getPurchaseProduct, resolveOffer } from "../products/product-variants.js";
+import { resolveUserCart } from "./cart-context.js";
 import { ApiError } from "../utils/api-error.js";
 
 export type CartCouponResponse = {
@@ -23,6 +25,7 @@ export type CartResponse = {
 
   items: Array<{
     id: string;
+    variantId: string | null;
     quantity: number;
     lineTotal: number;
     isPurchasable: boolean;
@@ -33,6 +36,7 @@ export type CartResponse = {
 
   totalQuantity: number;
   subtotal: number;
+  checkoutQuoteToken?: string | undefined;
   discountAmount: number;
   totalBeforeShipping: number;
 
@@ -42,6 +46,18 @@ export type CartResponse = {
 
   updatedAt: string;
 };
+
+export function cartCheckoutQuoteToken(
+  cartId: string,
+  lines: { productId: string; variantId: string | null; quantity: number; unitPriceMinor: number }[],
+  coupon: CartCouponResponse | null,
+) {
+  if (!lines.some(line => line.variantId)) return undefined;
+  const items = lines.map(line => [line.productId, line.variantId, line.quantity, line.unitPriceMinor]).sort();
+  return createHash("sha256").update(JSON.stringify([
+    cartId, items, coupon?.code ?? null, coupon?.isValid ?? null, coupon?.discountAmount ?? 0,
+  ])).digest("hex");
+}
 
 function roundCurrency(
   value: number,
@@ -211,6 +227,7 @@ export async function getCartResponse(
           },
 
           include: {
+            variant: true,
             product: {
               include: {
                 category: true,
@@ -243,26 +260,15 @@ export async function getCartResponse(
 
   const items = cart.items.map(
     (item) => {
-      const unitPrice =
-        item.product.price.toNumber();
-
+      const offer = resolveOffer(item.product, item.variant);
       return {
         id: item.id,
+        variantId: item.variantId,
         quantity: item.quantity,
-
-        isPurchasable:
-          item.product.status ===
-            ProductStatus.ACTIVE &&
-          item.product.stockQuantity >
-            0,
-
-        lineTotal: roundCurrency(
-          unitPrice * item.quantity,
-        ),
-
-        product: toProductResponse(
-          item.product,
-        ),
+        isPurchasable: offer.available && offer.stockQuantity > 0,
+        lineTotal: roundCurrency(offer.price.toNumber() * item.quantity),
+        product: toProductResponse({ ...item.product, variants: item.variant ? [item.variant] : [] },
+          { variantId: item.variantId, allVariants: true }),
       };
     },
   );
@@ -310,173 +316,73 @@ export async function getCartResponse(
       ),
 
     coupon,
+    checkoutQuoteToken: cartCheckoutQuoteToken(cart.id, items.map(item => ({
+      productId: item.product.id, variantId: item.variantId, quantity: item.quantity,
+      unitPriceMinor: amountMinor(item.product.price),
+    })), coupon),
     updatedAt:
       cart.updatedAt.toISOString(),
   };
 }
 
-async function findPurchasableProduct(
-  productId: string,
-) {
-  const product =
-    await prisma.product.findFirst({
-      where: {
-        id: productId,
-        status: ProductStatus.ACTIVE,
-      },
-    });
+type CartLineIdentity = { cartId: string; productId: string; variantId?: string | undefined };
 
-  if (!product) {
-    throw new ApiError({
-      statusCode: 404,
-      code: "PRODUCT_NOT_FOUND",
-      message:
-        "The requested product was not found.",
-    });
-  }
-
-  if (product.stockQuantity <= 0) {
-    throw new ApiError({
-      statusCode: 409,
-      code: "PRODUCT_OUT_OF_STOCK",
-      message:
-        "This product is currently out of stock.",
-    });
-  }
-
-  return product;
+function lineFilter({ cartId, productId, variantId }: CartLineIdentity) {
+  return { cartId, productId, variantId: variantId ?? null };
 }
 
-export async function addCartItem({
-  cartId,
-  productId,
-  quantity,
-}: {
-  cartId: string;
-  productId: string;
-  quantity: number;
-}): Promise<CartResponse> {
-  const product =
-    await findPurchasableProduct(
-      productId,
-    );
-
-  await prisma.$transaction(
-    async (transaction) => {
-      const existingItem =
-        await transaction.cartItem.findUnique({
-          where: {
-            cartId_productId: {
-              cartId,
-              productId,
-            },
-          },
-        });
-
-      const nextQuantity =
-        (existingItem?.quantity ?? 0) +
-        quantity;
-
-      if (
-        nextQuantity >
-        product.stockQuantity
-      ) {
-        throw new ApiError({
-          statusCode: 409,
-          code:
-            "INSUFFICIENT_STOCK",
-          message: `Only ${product.stockQuantity} units are currently available.`,
-        });
-      }
-
-      await transaction.cartItem.upsert({
-        where: {
-          cartId_productId: {
-            cartId,
-            productId,
-          },
-        },
-
-        update: {
-          quantity: nextQuantity,
-        },
-
-        create: {
-          cartId,
-          productId,
-          quantity: nextQuantity,
-        },
-      });
-    },
-  );
-
-  return getCartResponse(cartId);
+async function lockCart(tx: Prisma.TransactionClient, cartId: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM carts WHERE id = ${cartId} FOR UPDATE`;
+  return rows.length > 0;
 }
 
-export async function updateCartItem({
-  cartId,
-  productId,
-  quantity,
-}: {
-  cartId: string;
-  productId: string;
-  quantity: number;
-}): Promise<CartResponse> {
-  const product =
-    await findPurchasableProduct(
-      productId,
-    );
-
-  if (
-    quantity >
-    product.stockQuantity
-  ) {
+function checkQuantity(quantity: number, available: number) {
+  if (quantity > available || quantity > 99) {
     throw new ApiError({
-      statusCode: 409,
-      code: "INSUFFICIENT_STOCK",
-      message: `Only ${product.stockQuantity} units are currently available.`,
+      statusCode: 409, code: "INSUFFICIENT_STOCK",
+      message: `Only ${Math.min(available, 99)} units can be added to your cart.`,
     });
   }
-
-  const updated =
-    await prisma.cartItem.updateMany({
-      where: {
-        cartId,
-        productId,
-      },
-
-      data: {
-        quantity,
-      },
-    });
-
-  if (updated.count === 0) {
-    throw new ApiError({
-      statusCode: 404,
-      code: "CART_ITEM_NOT_FOUND",
-      message:
-        "The product is not in this cart.",
-    });
-  }
-
-  return getCartResponse(cartId);
 }
 
-export async function removeCartItem({
-  cartId,
-  productId,
-}: {
-  cartId: string;
-  productId: string;
-}): Promise<CartResponse> {
-  await prisma.cartItem.deleteMany({
-    where: {
-      cartId,
-      productId,
-    },
+export async function addCartItem(input: CartLineIdentity & { quantity: number }): Promise<CartResponse> {
+  await prisma.$transaction(async tx => {
+    if (!await lockCart(tx, input.cartId)) throw new ApiError({
+      statusCode: 404, code: "CART_NOT_FOUND", message: "The requested cart was not found.",
+    });
+    const offer = await getPurchaseProduct(tx, input.productId, input.variantId);
+    if (!offer.stockQuantity) throw new ApiError({
+      statusCode: 409, code: "PRODUCT_OUT_OF_STOCK", message: "This product is currently out of stock.",
+    });
+    const where = lineFilter(input);
+    const existing = await tx.cartItem.findFirst({ where });
+    const quantity = (existing?.quantity ?? 0) + input.quantity;
+    checkQuantity(quantity, offer.stockQuantity);
+    if (existing) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
+    else await tx.cartItem.create({ data: { ...where, quantity } });
   });
+  return getCartResponse(input.cartId);
+}
 
-  return getCartResponse(cartId);
+export async function updateCartItem(input: CartLineIdentity & { quantity: number }): Promise<CartResponse> {
+  await prisma.$transaction(async tx => {
+    await lockCart(tx, input.cartId);
+    const offer = await getPurchaseProduct(tx, input.productId, input.variantId);
+    checkQuantity(input.quantity, offer.stockQuantity);
+    const updated = await tx.cartItem.updateMany({ where: lineFilter(input), data: { quantity: input.quantity } });
+    if (!updated.count) throw new ApiError({
+      statusCode: 404, code: "CART_ITEM_NOT_FOUND", message: "The product is not in this cart.",
+    });
+  });
+  return getCartResponse(input.cartId);
+}
+
+export async function removeCartItem(input: CartLineIdentity): Promise<CartResponse> {
+  await prisma.$transaction(async tx => {
+    await lockCart(tx, input.cartId);
+    await tx.cartItem.deleteMany({ where: lineFilter(input) });
+  });
+  return getCartResponse(input.cartId);
 }
 
 export async function applyCartCoupon({
@@ -552,146 +458,33 @@ export async function mergeGuestCart({
   userId: string;
   guestCartToken: string;
 }): Promise<CartResponse> {
-  const userCart =
-    await prisma.cart.findFirst({
-      where: {
-        userId,
-      },
+  const resolvedUserCart = await resolveUserCart(userId);
 
-      orderBy: {
-        createdAt: "asc",
-      },
+  await prisma.$transaction(async tx => {
+    await lockCart(tx, resolvedUserCart.id);
+    const guest = await tx.cart.findUnique({ where: { token: guestCartToken }, select: { id: true, userId: true } });
+    if (!guest || guest.userId !== null || !await lockCart(tx, guest.id)) {
+      throw new ApiError({ statusCode: 404, code: "GUEST_CART_NOT_FOUND", message: "The guest cart was not found." });
+    }
+    const guestCart = await tx.cart.findUniqueOrThrow({
+      where: { id: guest.id }, include: { items: { include: { product: true, variant: true } } },
     });
 
-  const resolvedUserCart =
-    userCart ??
-    (await prisma.cart.create({
-      data: {
-        userId,
-      },
-    }));
+    for (const item of guestCart.items) {
+      const offer = resolveOffer(item.product, item.variant);
+      if (!offer.available || !offer.stockQuantity) continue;
+      const where = { cartId: resolvedUserCart.id, productId: item.productId, variantId: item.variantId };
+      const existing = await tx.cartItem.findFirst({ where });
+      const quantity = Math.min((existing?.quantity ?? 0) + item.quantity, offer.stockQuantity, 99);
+      if (existing) await tx.cartItem.update({ where: { id: existing.id }, data: { quantity } });
+      else await tx.cartItem.create({ data: { ...where, quantity } });
+    }
 
-  const guestCart =
-    await prisma.cart.findUnique({
-      where: {
-        token: guestCartToken,
-      },
-
-      include: {
-        items: {
-          include: {
-            product: true,
-          },
-        },
-      },
+    if (guestCart.appliedCouponCode) await tx.cart.updateMany({
+      where: { id: resolvedUserCart.id, appliedCouponCode: null },
+      data: { appliedCouponCode: guestCart.appliedCouponCode },
     });
-
-  if (
-    !guestCart ||
-    guestCart.userId !== null
-  ) {
-    throw new ApiError({
-      statusCode: 404,
-      code: "GUEST_CART_NOT_FOUND",
-      message:
-        "The guest cart was not found.",
-    });
-  }
-
-  if (
-    guestCart.id ===
-    resolvedUserCart.id
-  ) {
-    return getCartResponse(
-      resolvedUserCart.id,
-    );
-  }
-
-  await prisma.$transaction(
-    async (transaction) => {
-      for (const guestItem of guestCart.items) {
-        if (
-          guestItem.product.status !==
-            ProductStatus.ACTIVE ||
-          guestItem.product
-            .stockQuantity <= 0
-        ) {
-          continue;
-        }
-
-        const existingUserItem =
-          await transaction.cartItem.findUnique({
-            where: {
-              cartId_productId: {
-                cartId:
-                  resolvedUserCart.id,
-                productId:
-                  guestItem.productId,
-              },
-            },
-          });
-
-        const mergedQuantity =
-          Math.min(
-            (existingUserItem?.quantity ??
-              0) +
-              guestItem.quantity,
-
-            guestItem.product
-              .stockQuantity,
-          );
-
-        await transaction.cartItem.upsert({
-          where: {
-            cartId_productId: {
-              cartId:
-                resolvedUserCart.id,
-              productId:
-                guestItem.productId,
-            },
-          },
-
-          update: {
-            quantity:
-              mergedQuantity,
-          },
-
-          create: {
-            cartId:
-              resolvedUserCart.id,
-            productId:
-              guestItem.productId,
-            quantity:
-              mergedQuantity,
-          },
-        });
-      }
-
-      if (
-        !resolvedUserCart.appliedCouponCode &&
-        guestCart.appliedCouponCode
-      ) {
-        await transaction.cart.update({
-          where: {
-            id: resolvedUserCart.id,
-          },
-
-          data: {
-            appliedCouponCode:
-              guestCart.appliedCouponCode,
-          },
-        });
-      }
-
-      await transaction.cart.delete({
-        where: {
-          id: guestCart.id,
-        },
-      });
-    },
-  );
-
-  return getCartResponse(
-    resolvedUserCart.id,
-  );
+    await tx.cart.delete({ where: { id: guestCart.id } });
+  });
+  return getCartResponse(resolvedUserCart.id);
 }

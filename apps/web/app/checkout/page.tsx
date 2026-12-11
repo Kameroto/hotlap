@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import CheckoutForm from "@/components/checkout/CheckoutForm";
+import { selectProductVariant } from "@/lib/product-variants";
 import Section from "@/components/layout/Section";
 
 import {
@@ -15,6 +16,7 @@ export const metadata: Metadata = {
 
 type CheckoutPageProps = {
   searchParams: Promise<{
+    variant?: string | string[];
     buyNow?:
       | string
       | string[];
@@ -41,12 +43,18 @@ export default async function CheckoutPage({
       ? buyNowValue.trim()
       : null;
 
-  const directProduct =
+  const product =
     directProductSlug
       ? await findProductBySlug(
           directProductSlug,
         )
       : null;
+
+  const variant = resolvedSearchParams.variant;
+  const directProduct = product && (product.hasVariants
+    ? typeof variant === "string" && product.variants?.some(option => option.id === variant)
+      ? selectProductVariant(product, variant) : null
+    : variant === undefined ? product : null);
 
   return (
     <main className="bg-[#080a0c]">
@@ -54,7 +62,7 @@ export default async function CheckoutPage({
         <div className="pointer-events-none absolute inset-0 opacity-[0.08] hotlap-grid-background" />
         <div className="pointer-events-none absolute top-0 right-[-12%] size-[520px] rounded-full bg-primary/[0.04] blur-[150px]" />
         <CheckoutForm
-          key={directProductSlug ?? (directCheckoutRequested ? "invalid-direct" : "cart")}
+          key={directProduct?.selectedVariantId ?? directProductSlug ?? (directCheckoutRequested ? "invalid-direct" : "cart")}
           directCheckoutRequested={
             directCheckoutRequested
           }

@@ -271,3 +271,53 @@ test("audit failure rolls back cancellation and a later checkout can race a vali
   assert.equal(cancelled.statusCode, 200, cancelled.body);
   assert.equal(await stock(item.id), 1);
 });
+
+test("variant COD cancellation and return restore the purchased colour exactly once after archival", async () => {
+  const [admin, staff, buyer, base] = await Promise.all([actor("ADMIN"), actor("STAFF"), actor("CUSTOMER"), product(1)]);
+  const { order: legacyOrder } = await buy(buyer, base.id);
+  const { variants: [blue, white] } = await owner.product.update({ where: { id: base.id }, data: {
+    hasVariants: true, variants: { create: [
+      { sku: `${base.sku}-BLUE`, colourName: "Blue", colourHex: "#295AB2", stockQuantity: 2 },
+      { sku: `${base.sku}-WHITE`, colourName: "White", colourHex: "#FFFFFF", stockQuantity: 4 },
+    ] },
+  }, include: { variants: { orderBy: { sku: "asc" } } } });
+  assert(blue && white);
+  const quantities = async () => [await stock(base.id), ...await Promise.all([blue, white].map(async variant =>
+    (await owner.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).stockQuantity))];
+  const choose = async () => {
+    const selection = { productId: base.id, variantId: blue.id, quantity: 1 };
+    const quote = await post("orders/direct-quote", buyer, selection);
+    assert.equal(quote.statusCode, 200, quote.body);
+    const response = await post("orders", buyer, { ...checkout, directPurchase: { ...selection, quoteToken: quote.json().quoteToken } }, randomUUID());
+    assert.equal(response.statusCode, 201, response.body);
+    return response.json().order;
+  };
+  const cancellable = await choose();
+  const returnable = await choose();
+  assert.deepEqual(await quantities(), [0, 0, 4]);
+
+  await owner.productVariant.update({ where: { id: blue.id }, data: { isActive: false } });
+  await step(admin, buyer, cancellable, "CANCEL", { note: "Synthetic cancellation" });
+  assert.equal((await act(admin, cancellable, "CANCEL", { note: "Duplicate cancellation" })).statusCode, 409);
+  assert.deepEqual(await quantities(), [0, 1, 4]);
+
+  const shipped = await dispatch(staff, buyer, returnable);
+  const delivered = await step(staff, buyer, shipped, "DELIVER", collection);
+  const orderItemId = delivered.items[0].id;
+  const submitted = await request(buyer, delivered, "RETURN", { items: [{ orderItemId, quantity: 1 }] });
+  assert.equal(submitted.statusCode, 201, submitted.body);
+  const requestId = submitted.json().id;
+  const approved = await step(admin, buyer, await read(delivered.id, buyer), "APPROVE", { requestId, note: "Accepted" });
+  const inspected = await step(staff, buyer, approved, "INSPECT", { requestId, note: "Sellable",
+    items: [{ orderItemId, acceptedQuantity: 1, restockQuantity: 1 }] });
+  const resolved = await step(admin, buyer, inspected, "RESOLVE", { requestId, note: "Restored" });
+  assert.equal((await act(admin, resolved, "RESOLVE", { requestId, note: "Duplicate resolution" })).statusCode, 409);
+  assert.deepEqual(await quantities(), [0, 2, 4]);
+  const ledger = await owner.orderStockRestoration.findMany({
+    where: { variantId: blue.id }, orderBy: { kind: "asc" },
+  });
+  assert.deepEqual(ledger.map(entry => [entry.kind, entry.productId, entry.quantity, entry.previous, entry.resulting]),
+    [["CANCELLATION", base.id, 1, 0, 1], ["RETURN", base.id, 1, 1, 2]]);
+  await step(admin, buyer, await read(legacyOrder.id, buyer), "CANCEL", { note: "Legacy stock restoration" });
+  assert.deepEqual(await quantities(), [1, 2, 4]);
+});

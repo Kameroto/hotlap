@@ -1,5 +1,7 @@
 "use client";
 
+import { cartLineKey } from "@/lib/cart-quantity";
+
 import {
   getProductPurchaseState,
 } from "@/lib/product-purchase-state";
@@ -22,7 +24,7 @@ export function useProductPurchaseState({
       (state) =>
         state.cart?.items.find(
           (item) =>
-            item.product.id ===
+            cartLineKey(item) ===
             productId,
         )?.quantity ?? 0,
     );

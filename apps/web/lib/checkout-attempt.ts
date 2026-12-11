@@ -3,6 +3,7 @@ import type { CreateOrderRequest, DirectCheckoutQuote } from "@/types/order";
 export type CheckoutAttempt = {
   key: string;
   fingerprint: string;
+  cartQuoteToken?: string;
   direct?: {
     purchase: NonNullable<CreateOrderRequest["directPurchase"]>;
     quote: DirectCheckoutQuote;
@@ -27,7 +28,7 @@ export function readCheckoutAttempt(userId: string): CheckoutAttempt | null {
   try {
     const record = JSON.parse(sessionStorage.getItem(`hotlap-checkout-attempt:${userId}`) ?? "null");
     if (typeof record?.key === "string" && typeof record.fingerprint === "string") {
-      return { key: record.key, fingerprint: record.fingerprint, direct: record.direct };
+      return { key: record.key, fingerprint: record.fingerprint, cartQuoteToken: record.cartQuoteToken, direct: record.direct };
     }
   } catch {
     // In-memory checkout state still covers retries when browser storage is unavailable.

@@ -28,7 +28,7 @@ import {
 import {
   ApiClientError,
 } from "@/lib/api/client";
-import { getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
+import { cartLineKey, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 
 import {
   getProductPurchaseState,
@@ -40,6 +40,7 @@ import {
 
 type AddToCartButtonProps = {
   productId: string;
+  variantId?: string | null | undefined;
   productName: string;
   stockQuantity: number;
   className?: string;
@@ -51,11 +52,13 @@ type AddToCartButtonProps = {
 
 export default function AddToCartButton({
   productId,
+  variantId,
   productName,
   stockQuantity,
   className,
   size = "default",
 }: AddToCartButtonProps) {
+  const key = variantId ?? productId;
   const router = useRouter();
   const actionIsInFlight =
     useRef(false);
@@ -90,7 +93,7 @@ export default function AddToCartButton({
     );
 
   const pendingProductIds = useCartStore((state) => state.pendingProductIds);
-  const productIsPending = pendingProductIds.includes(productId);
+  const productIsPending = pendingProductIds.includes(key);
 
   const loadStatus =
     useCartStore(
@@ -107,13 +110,12 @@ export default function AddToCartButton({
   const cartItem =
     cart?.items.find(
       (item) =>
-        item.product.id ===
-        productId,
+        cartLineKey(item) === key,
     );
 
   const purchaseState =
     useProductPurchaseState({
-      productId,
+      productId: key,
       stockQuantity,
     });
 
@@ -133,7 +135,7 @@ export default function AddToCartButton({
 
   async function changeCardQuantity(direction: -1 | 1) {
     const state = useCartStore.getState();
-    const item = state.cart?.items.find((entry) => entry.product.id === productId);
+    const item = state.cart?.items.find((entry) => cartLineKey(entry) === key);
     if (actionIsInFlight.current || !state.hasHydrated || state.loadStatus !== "loaded" ||
         state.isLoading || state.isReconciling || state.pendingProductIds.length > 0 || !item) return;
 
@@ -145,8 +147,8 @@ export default function AddToCartButton({
     actionIsInFlight.current = true;
     setActionIsPending(true);
     try {
-      if (direction === -1) await state.decreaseQuantity(productId, item.quantity);
-      else await state.increaseQuantity(productId, item.quantity);
+      if (direction === -1) await state.decreaseQuantity(key, item.quantity);
+      else await state.increaseQuantity(key, item.quantity);
     } catch (error) {
       await recoverCardMutation(error, "Unable to update this cart quantity.");
     } finally {
@@ -179,8 +181,7 @@ export default function AddToCartButton({
     const currentCartItem =
       currentCartState.cart?.items.find(
         (item) =>
-          item.product.id ===
-          productId,
+          cartLineKey(item) === key,
       );
 
     const currentPurchaseState =
@@ -220,6 +221,7 @@ export default function AddToCartButton({
         await addItem(
           productId,
           1,
+          variantId ?? undefined,
         );
 
       if (!itemWasAdded) {

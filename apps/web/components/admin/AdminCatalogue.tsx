@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import AdminJobs from "./AdminJobs";
 import AdminOrders from "./AdminOrders";
 import { Button } from "@/components/ui/button";
-import { CategoryEditor, fieldClass, InventoryEditor, panelClass, ProductEditor } from "./AdminCatalogueEditors";
+import { CategoryEditor, fieldClass, InventoryEditor, panelClass, ProductEditor, VariantEditors } from "./AdminCatalogueEditors";
 import { catalogueError, getAdminCatalogue, getAdminProduct, isCatalogueAccessError,
   type CataloguePage, type ProductDetails } from "@/lib/api/admin-catalogue";
 import { useAuthStore } from "@/store/auth-store";
@@ -155,7 +155,7 @@ function Catalogue() {
             <div className="min-w-0 break-words [overflow-wrap:anywhere]">
               <p className="font-semibold">{item.name}</p>
               <p className="text-sm text-muted-foreground">{item.sku} · {item.category.name} · {statusLabel[item.status]} · {item.currency} {Number(item.price).toFixed(2)}</p>
-              <p className="text-sm">{item.stockQuantity ? `${item.stockQuantity} available${item.stockQuantity <= item.lowStockThreshold ? " · Low stock" : ""}` : "Out of stock"}</p>
+              <p className="text-sm">{item.stockQuantity ? `${item.stockQuantity} available${(item.isLowStock ?? item.stockQuantity <= item.lowStockThreshold) ? " · Low stock" : ""}` : "Out of stock"}</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {list.canManageCatalogue && <Button type="button" variant="outline" className={buttonClass} aria-label={`Edit ${item.name}`} onClick={event => select({ kind: "product", id: item.id }, event.currentTarget)}>Edit</Button>}
@@ -188,6 +188,7 @@ function Catalogue() {
         {detailId && !product && !detailError && <p role="status">Loading product…</p>}
         {selection.kind === "product" && (!selection.id || product) && list.canManageCatalogue &&
           <ProductEditor key={`${product?.id ?? "new"}/${product?.updatedAt ?? ""}`} categories={categories} {...(product ? { product } : {})} {...editor} />}
+        {selection.kind === "product" && details && list.canManageCatalogue && <VariantEditors details={details} {...editor} />}
         {selection.kind === "category" && (!selection.id || category) && list.canManageCatalogue &&
           <CategoryEditor key={`${category?.id ?? "new"}/${category?.updatedAt ?? ""}`} {...(category ? { category } : {})} {...editor} />}
         {selection.kind === "inventory" && product && details &&

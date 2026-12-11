@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { productDetailPath, productDisplayName } from "@/lib/product-variants";
 import { useState } from "react";
 
 import {
@@ -107,8 +108,8 @@ export default function CheckoutOrderSummary({
               className="grid grid-cols-[72px_minmax(0,1fr)] gap-4"
             >
               <Link
-                href={`/products/${product.slug}`}
-                aria-label={`View ${product.name}`}
+                href={productDetailPath(product.slug, item.variantId)}
+                aria-label={`View ${productDisplayName(product)}`}
                 className="group aspect-square overflow-hidden rounded-xl border border-white/8 bg-[#0b0d0f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <ProductImage
@@ -123,17 +124,17 @@ export default function CheckoutOrderSummary({
 
               <div className="min-w-0">
                 <Link
-                  href={`/products/${product.slug}`}
+                  href={productDetailPath(product.slug, item.variantId)}
                   className="rounded-sm font-semibold text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary motion-reduce:transition-none"
                 >
                   <span className="line-clamp-2">
-                    {product.name}
+                    {productDisplayName(product)}
                   </span>
                 </Link>
                 {direct ? (
                   <QuantityStepper
-                    label={`Direct checkout quantity for ${product.name}`}
-                    itemName={product.name}
+                    label={`Direct checkout quantity for ${productDisplayName(product)}`}
+                    itemName={productDisplayName(product)}
                     quantity={direct.quantity}
                     canDecrease={direct.quantity > 1}
                     canIncrease={direct.quoted && direct.quantity < direct.stock}

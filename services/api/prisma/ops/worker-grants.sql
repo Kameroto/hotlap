@@ -19,7 +19,7 @@ GRANT UPDATE ("tokenHash", "expiresAt") ON public.password_resets TO :"worker_ro
 
 GRANT SELECT (id, status, "paymentStatus", "couponId", "userId", "customerPhone", "customerEmail", "orderNumber"),
     UPDATE (status, "paymentStatus", "confirmedAt", "cancelledAt", "updatedAt") ON public.orders TO :"worker_role";
-GRANT SELECT (id, "orderId", "productId", quantity) ON public.order_items TO :"worker_role";
+GRANT SELECT (id, "orderId", "productId", "variantId", quantity) ON public.order_items TO :"worker_role";
 GRANT SELECT (id, "stockQuantity"), UPDATE ("stockQuantity", "updatedAt") ON public.products TO :"worker_role";
 GRANT SELECT (id, "usageCount"), UPDATE ("usageCount", "updatedAt") ON public.coupons TO :"worker_role";
 GRANT SELECT ON public.payment_intents, public.payment_events, public.payment_attempts TO :"worker_role";
@@ -30,4 +30,7 @@ GRANT INSERT ON public.payment_attempts, public.admin_audit TO :"worker_role";
 GRANT UPDATE ("providerOrderId", status, "captureId", "reviewReason", "nextCheckAt") ON public.payment_intents TO :"worker_role";
 GRANT UPDATE ("processedAt", "nextCheckAt") ON public.payment_events TO :"worker_role";
 GRANT UPDATE (status, "providerRefundId", "nextCheckAt") ON public.payment_refunds TO :"worker_role";
+GRANT SELECT (id, "productId", "stockQuantity", "updatedAt"), UPDATE ("stockQuantity", "updatedAt")
+    ON public.product_variants TO :"worker_role";
+GRANT SELECT ("updatedAt") ON public.products TO :"worker_role";
 COMMIT;

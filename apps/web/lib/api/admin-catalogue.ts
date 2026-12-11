@@ -8,17 +8,21 @@ export type AdminCategory = {
 };
 export type AdminProduct = Product & { status: ProductStatus };
 export type AdminProductSummary = Pick<AdminProduct,
-  "id" | "name" | "sku" | "brand" | "stockQuantity" | "lowStockThreshold" | "updatedAt" | "status" | "currency"
-> & { price: string; category: Pick<AdminCategory, "id" | "name"> };
+  "id" | "name" | "sku" | "brand" | "stockQuantity" | "lowStockThreshold" | "updatedAt" | "status" | "currency" | "hasVariants"
+> & { isLowStock?: boolean; price: string; category: Pick<AdminCategory, "id" | "name"> };
 export type Adjustment = {
-  id: string; previous: number; quantity: number; delta: number;
+  id: string; variantId?: string | null; previous: number; quantity: number; delta: number;
   reason: string; actor: string; correlationId: string; createdAt: string;
 };
 export type CataloguePage = {
   products: AdminProductSummary[]; categories: AdminCategory[]; canManageCatalogue: boolean;
   pagination: { page: number; pageSize: number; totalItems: number; totalPages: number };
 };
-export type ProductDetails = { product: AdminProduct; adjustments: Adjustment[] };
+export type AdminVariant = {
+  id: string; sku: string; colourName: string; colourHex: string; priceOverride: string | null;
+  images: { url: string; alt: string }[]; isActive: boolean; stockQuantity: number; updatedAt: string;
+};
+export type ProductDetails = { product: AdminProduct; variants?: AdminVariant[]; adjustments: Adjustment[] };
 
 export function getAdminCatalogue(query: string, signal: AbortSignal) {
   return apiRequest<CataloguePage>(`/admin/products?${query}`, { signal });

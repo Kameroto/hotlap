@@ -39,6 +39,7 @@ export function buildDirectQuote(
   subtotalMinor: number,
   quantity: number,
   coupon: { code: string; isValid: boolean; discountAmount: number; message: string } | null,
+  variantId?: string,
 ) {
   const discountMinor = coupon?.isValid ? amountMinor(coupon.discountAmount) : 0;
   const shipping = (method: "STANDARD" | "EXPRESS") => {
@@ -49,11 +50,11 @@ export function buildDirectQuote(
   const express = shipping("EXPRESS");
   const quoteToken = createHash("sha256").update(JSON.stringify([
     productId, quantity, subtotalMinor, coupon?.code ?? null, coupon?.isValid ?? null,
-    discountMinor, standard.cost, express.cost,
+    discountMinor, standard.cost, express.cost, ...(variantId ? [variantId] : []),
   ])).digest("hex");
 
   return {
     quantity, subtotal: subtotalMinor / 100, discountAmount: discountMinor / 100,
-    coupon, shipping: { STANDARD: standard, EXPRESS: express }, quoteToken,
+    coupon, ...(variantId ? { variantId } : {}), shipping: { STANDARD: standard, EXPRESS: express }, quoteToken,
   };
 }

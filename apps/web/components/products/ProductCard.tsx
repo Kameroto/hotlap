@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+import { cartLineKey } from "@/lib/cart-quantity";
+import { productDetailPath, productDisplayName, selectProductVariant } from "@/lib/product-variants";
+import ProductSwatches from "./ProductSwatches";
 
 import {
   BatteryCharging,
@@ -235,9 +239,12 @@ function getDisplaySpecifications(
 }
 
 export default function ProductCard({
-  product,
+  product: catalogueProduct,
 }: ProductCardProps) {
-  const cartItem = useCartStore((state) => state.cart?.items.find((item) => item.product.id === product.id));
+  const [selected, setSelected] = useState<{ initial: string | null | undefined; id: string }>();
+  const product = selectProductVariant(catalogueProduct, selected?.initial === catalogueProduct.selectedVariantId ? selected?.id : undefined);
+  const lineKey = product.selectedVariantId ?? product.id;
+  const cartItem = useCartStore((state) => state.cart?.items.find((item) => cartLineKey(item) === lineKey));
   const stockQuantity = !product.isInStock || (cartItem && !cartItem.isPurchasable)
     ? 0
     : Math.min(product.stockQuantity, cartItem?.product.stockQuantity ?? product.stockQuantity);
@@ -273,7 +280,7 @@ export default function ProductCard({
     <article className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#101316] text-card-foreground shadow-[0_14px_45px_rgba(0,0,0,0.24)] transition-all duration-500 hover:-translate-y-1 hover:border-primary/35 hover:shadow-[0_24px_65px_rgba(0,0,0,0.42)]">
       <div className="relative overflow-hidden border-b border-white/8 bg-[#0b0d0f]">
         <Link
-          href={`/products/${product.slug}`}
+          href={productDetailPath(product.slug, product.selectedVariantId)}
           aria-label={`View ${product.name}`}
           className="block transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.025]"
         >
@@ -362,7 +369,7 @@ export default function ProductCard({
         </p>
 
         <Link
-          href={`/products/${product.slug}`}
+          href={productDetailPath(product.slug, product.selectedVariantId)}
           className="mt-2"
         >
           <h3 className="wrap-anywhere text-xl font-bold tracking-[-0.025em] text-foreground transition-colors duration-300 hover:text-primary">
@@ -436,6 +443,7 @@ export default function ProductCard({
 
         <div className="mt-auto pt-6">
           <div className="border-t border-white/8 pt-5">
+            <ProductSwatches product={product} onSelect={id => setSelected({ initial: catalogueProduct.selectedVariantId, id })} />
             <div className="flex flex-wrap items-end justify-between gap-4">
               <ProductPrice
                 price={
@@ -450,7 +458,7 @@ export default function ProductCard({
 
               <ProductAvailability
                 productId={
-                  product.id
+                  lineKey
                 }
                 stockQuantity={
                   stockQuantity
@@ -462,11 +470,12 @@ export default function ProductCard({
             </div>
 
             <AddToCartButton
+              variantId={product.selectedVariantId}
               productId={
                 product.id
               }
               productName={
-                product.name
+                productDisplayName(product)
               }
               stockQuantity={
                 stockQuantity

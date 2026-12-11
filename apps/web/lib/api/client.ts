@@ -96,9 +96,9 @@ export type ProductListQuery = {
   search?: string;
   category?: string;
   brand?: string;
-  minimumPrice?: number;
-  maximumPrice?: number;
-  inStock?: boolean;
+  minimumPrice?: number | undefined;
+  maximumPrice?: number | undefined;
+  inStock?: boolean | undefined;
   featured?: boolean;
   sort?: ProductSortApiValue;
   page?: number;
@@ -598,11 +598,12 @@ export async function addCartItem(
 export async function updateCartItem(
   productId: string,
   request: UpdateCartItemRequest,
+  variantId?: string | null,
 ): Promise<ServerCart> {
   return apiRequest<ServerCart>(
     `/cart/items/${encodeURIComponent(
       productId,
-    )}`,
+    )}${variantId ? `?variantId=${encodeURIComponent(variantId)}` : ""}`,
     {
       method: "PATCH",
 
@@ -620,11 +621,12 @@ export async function updateCartItem(
 
 export async function removeCartItem(
   productId: string,
+  variantId?: string | null,
 ): Promise<ServerCart> {
   return apiRequest<ServerCart>(
     `/cart/items/${encodeURIComponent(
       productId,
-    )}`,
+    )}${variantId ? `?variantId=${encodeURIComponent(variantId)}` : ""}`,
     {
       method: "DELETE",
     },

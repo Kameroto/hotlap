@@ -260,7 +260,7 @@ export default function OrdersPage() {
                       {order.items
                         .map(
                           (item) =>
-                            item.productName,
+                            item.variantColour ? `${item.productName} · ${item.variantColour}` : item.productName,
                         )
                         .join(", ")}
                     </p>

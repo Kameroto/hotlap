@@ -28,14 +28,14 @@ export default function ProductImage({
   isSoldOut = false,
   variant = "default",
 }: ProductImageProps) {
-  const [imageSource, setImageSource] = useState(
-    src || placeholderImage,
-  );
+  const [failedSource, setFailedSource] = useState<string>();
+  const imageSource = !src || src === failedSource ? placeholderImage : src;
+  const themed = imageSource.startsWith("/products/themed/");
 
   return (
     <div
       className={cn(
-        "relative overflow-hidden bg-muted",
+        "relative overflow-hidden", themed ? "bg-[#0e0e0e]" : "bg-muted",
         variant === "thumbnail"
           ? "h-full w-full"
           : "aspect-[4/3]",
@@ -53,11 +53,9 @@ export default function ProductImage({
         className={cn(
           "object-contain transition-transform duration-300 group-hover:scale-105",
           isSoldOut && "grayscale",
-          variant === "thumbnail"
-            ? "p-2"
-            : "p-6",
+          !themed && (variant === "thumbnail" ? "p-2" : "p-6"),
         )}
-        onError={() => setImageSource(placeholderImage)}
+        onError={() => setFailedSource(imageSource)}
       />
 
       {(badges.length > 0 || isSoldOut) && (

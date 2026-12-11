@@ -9,7 +9,7 @@ export function hashOrderRequest(request: CreateOrderBody): string {
   // Keep the version and field order stable for previously committed requests.
   return createHash("sha256").update(JSON.stringify([
     1,
-    direct ? [direct.productId, direct.quantity] : null,
+    direct ? [direct.productId, direct.quantity, ...(direct.variantId ? [direct.variantId] : [])] : null,
     request.addressId ?? null,
     address ? [
       address.recipientName, address.phone, address.addressLine1,
@@ -20,6 +20,7 @@ export function hashOrderRequest(request: CreateOrderBody): string {
     request.paymentMethod,
     request.notes ?? null,
     ...(direct?.quoteToken ? [direct.couponCode ?? null, direct.quoteToken] : []),
+    ...(request.cartQuoteToken ? [request.cartQuoteToken] : []),
   ])).digest("hex");
 }
 

@@ -19,6 +19,16 @@ export type ProductImage = {
   isPrimary: boolean;
 };
 
+export type ProductVariant = {
+  id: string;
+  sku: string;
+  colourName: string;
+  colourHex: string;
+  price: number;
+  stockQuantity: number;
+  images: ProductImage[];
+};
+
 export type Product = {
   id: string;
 
@@ -53,6 +63,10 @@ export type Product = {
   category: ProductCategory;
 
   images: ProductImage[];
+  hasVariants?: boolean;
+  variants?: ProductVariant[];
+  selectedVariantId?: string | null;
+  variantColour?: string | null;
 
   createdAt: string;
   updatedAt: string;
@@ -69,6 +83,8 @@ export type ProductListResponse = {
     hasPreviousPage: boolean;
     hasNextPage: boolean;
   };
+
+  facets?: { minimumPrice: number | null; maximumPrice: number | null; inStock: number; outOfStock: number };
 
   filters: {
     search: string | null;

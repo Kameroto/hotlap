@@ -30,7 +30,7 @@ GRANT INSERT (id, "categoryId", name, slug, sku, brand, "shortDescription", desc
     ON TABLE public.products TO :"runtime_role";
 GRANT UPDATE ("categoryId", name, slug, sku, brand, "shortDescription", description, price,
     "compareAtPrice", "stockQuantity", "lowStockThreshold", status, "isFeatured", specifications,
-    "updatedAt") ON TABLE public.products TO :"runtime_role";
+    "updatedAt", "hasVariants") ON TABLE public.products TO :"runtime_role";
 GRANT INSERT (id, name, slug, description, "isActive", "sortOrder", "createdAt", "updatedAt"),
     UPDATE (name, slug, description, "isActive", "sortOrder", "updatedAt") ON TABLE public.categories TO :"runtime_role";
 GRANT INSERT (id, "productId", url, alt, "sortOrder", "isPrimary", "createdAt", "updatedAt"),
@@ -77,5 +77,9 @@ GRANT SELECT (id, "orderId", method, "amountMinor", status, "providerRefundId", 
 GRANT INSERT (id, kind, "dedupKey", "orderId", "encryptedPayload", "expiresAt") ON public.background_jobs TO :"runtime_role";
 GRANT SELECT ON public.failed_background_jobs TO :"runtime_role";
 GRANT EXECUTE ON FUNCTION public.retry_background_job(uuid) TO :"runtime_role";
+
+GRANT SELECT, INSERT ON public.product_variants TO :"runtime_role";
+GRANT UPDATE (sku, "colourName", "colourHex", "priceOverride", images, "stockQuantity", "isActive", "updatedAt")
+    ON public.product_variants TO :"runtime_role";
 
 COMMIT;

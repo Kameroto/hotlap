@@ -38,7 +38,10 @@ type CategoryOption = {
   label: string;
 };
 
+import ProductFilters from "./ProductFilters";
+
 type ProductCatalogProps = {
+  facets: ProductListResponse["facets"];
   products: Product[];
 
   pagination:
@@ -53,6 +56,7 @@ type ProductCatalogProps = {
 
 export default function ProductCatalog({
   products,
+  facets,
   pagination,
   query,
   categories,
@@ -87,24 +91,17 @@ export default function ProductCatalog({
     search.current?.settleFilterNavigation();
   }, [renderedFilterGeneration, filterIsPending]);
 
-  function navigateFilter(filter: "category" | "sort", value?: string) {
-    const params = new URLSearchParams(searchParams.toString());
-    params.sort();
-    const committedQuery = params.toString();
+  function navigateFilters(changes: Partial<Record<"category" | "sort" | "minimumPrice" | "maximumPrice" | "inStock", string | undefined>>) {
+    const committed = new URLSearchParams(searchParams.toString());
+    committed.sort();
+    const committedQuery = committed.toString();
     const committedHref = committedQuery ? `${pathname}?${committedQuery}` : pathname;
     const intent = pendingFilter.current;
-
-    if (intent) {
-      // Carry forward the other filter even when its push has not committed yet.
-      const pendingParams = new URL(intent.href, window.location.origin).searchParams;
-      const otherFilter = filter === "category" ? "sort" : "category";
-      const otherValue = pendingParams.get(otherFilter);
-      if (otherValue === null) params.delete(otherFilter);
-      else params.set(otherFilter, otherValue);
+    const params = intent ? new URL(intent.href, window.location.origin).searchParams : committed;
+    for (const [filter, value] of Object.entries(changes)) {
+      if (value === undefined) params.delete(filter);
+      else params.set(filter, value);
     }
-
-    if (value === undefined) params.delete(filter);
-    else params.set(filter, value);
     params.delete("page");
     params.sort();
     const queryString = params.toString();
@@ -122,7 +119,7 @@ export default function ProductCatalog({
   const filtersAreActive =
     Boolean(
       query.search ||
-        query.category ||
+        query.category || query.minimumPrice !== undefined || query.maximumPrice !== undefined || query.inStock !== undefined ||
         (
           query.sort &&
           query.sort !==
@@ -158,7 +155,7 @@ export default function ProductCatalog({
         <ProductSearch ref={search} isFilterNavigationPending={isFilterNavigationPending} />
 
         <ProductCategoryFilter
-          onSelect={category => navigateFilter("category", category)}
+          onSelect={category => navigateFilters({ category })}
           categories={
             categories
           }
@@ -203,7 +200,7 @@ export default function ProductCatalog({
             )}
 
             <ProductSort
-              onSelect={sort => navigateFilter("sort", sort)}
+              onSelect={sort => navigateFilters({ sort })}
               value={
                 query.sort ??
                 "featured"
@@ -213,10 +210,20 @@ export default function ProductCatalog({
         </div>
       </div>
 
+      <div className={facets ? "mt-6 grid min-w-0 gap-6 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]" : undefined}>
+        {facets && (
+          <ProductFilters
+            facets={facets} query={query}
+            onApply={({ minimumPrice, maximumPrice, inStock }) => navigateFilters({
+              minimumPrice: minimumPrice?.toString(), maximumPrice: maximumPrice?.toString(), inStock: inStock?.toString(),
+            })}
+          />
+        )}
+        <div className="min-w-0">
       {products.length >
       0 ? (
         <>
-          <div className="mt-8 grid items-stretch gap-6 md:grid-cols-2 xl:grid-cols-3">
+          <div className={cn("grid items-stretch gap-6 md:grid-cols-2 xl:grid-cols-3", !facets && "mt-8")}>
             {products.map(
               (product) => (
                 <ProductCard
@@ -241,7 +248,7 @@ export default function ProductCatalog({
           />
         </>
       ) : (
-        <div className="mt-8 overflow-hidden rounded-2xl border border-dashed border-white/12 bg-[#101316] px-6 py-16 text-center">
+        <div className="overflow-hidden rounded-2xl border border-dashed border-white/12 bg-[#101316] px-6 py-16 text-center">
           <div className="mx-auto flex size-14 items-center justify-center rounded-xl border border-primary/25 bg-primary/8 text-primary">
             <SlidersHorizontal className="size-6" />
           </div>
@@ -273,6 +280,8 @@ export default function ProductCatalog({
           </Link>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

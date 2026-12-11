@@ -466,3 +466,59 @@ test("worker reconciles a verified provider refund without accessing operator no
   assert.equal((await read(order.id, buyer)).paymentStatus, "PARTIALLY_REFUNDED");
   assert.equal(await owner.backgroundJob.count({ where: { orderId: order.id, kind: "REFUND_SUCCEEDED" } }), 1);
 });
+
+test("variant Cashfree reserves the selected colour, expires through worker grants and refunds without resetting inventory", async () => {
+  const [first, second, admin, base] = await Promise.all([actor(), actor(), actor("ADMIN"), product(0)]);
+  const { variants: [blue, white] } = await owner.product.update({ where: { id: base.id }, data: {
+    hasVariants: true, variants: { create: [
+      { sku: `${base.sku}-BLUE`, colourName: "Blue", colourHex: "#2855B5", stockQuantity: 1 },
+      { sku: `${base.sku}-WHITE`, colourName: "White", colourHex: "#FFFFFF", stockQuantity: 5 },
+    ] },
+  }, include: { variants: { orderBy: { sku: "asc" } } } });
+  assert(blue && white);
+  const quantities = async () => [await stock(base.id), ...await Promise.all([blue, white].map(async variant =>
+    (await owner.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).stockQuantity))];
+  const selection = { productId: base.id, variantId: blue.id, quantity: 1 };
+  const quoteResponse = await post("orders/direct-quote", first, selection);
+  assert.equal(quoteResponse.statusCode, 200, quoteResponse.body);
+  const payload = { ...checkout, directPurchase: { ...selection, quoteToken: quoteResponse.json().quoteToken } };
+  const key = randomUUID();
+  const outcomes = await Promise.all([post("orders", first, payload, key), post("orders", second, payload, key)]);
+  assert.deepEqual(outcomes.map(response => response.statusCode).sort(), [201, 409]);
+  const winner = outcomes[0]!.statusCode === 201 ? first : second;
+  const reserved = outcomes.find(response => response.statusCode === 201)!.json().order;
+  assert.equal((await post("orders", winner, payload, key)).json().order.id, reserved.id);
+  assert.equal(reserved.items[0].variantId, blue.id);
+  assert.deepEqual(await quantities(), [0, 0, 5]);
+  assert.equal((await prepare(reserved.id, winner)).statusCode, 200);
+  const expiresAt = new Date(Date.now() - 1000);
+  await owner.paymentIntent.update({ where: { orderId: reserved.id }, data: { expiresAt } });
+  await owner.productVariant.update({ where: { id: blue.id }, data: { isActive: false } });
+  await Promise.all([sweepExpiry(worker, checkWarning), sweepExpiry(worker, checkWarning)]);
+  assert.equal((await read(reserved.id, winner)).payment.status, "EXPIRED");
+  assert.deepEqual(await quantities(), [0, 1, 5]);
+  await owner.productVariant.update({ where: { id: blue.id }, data: { isActive: true } });
+
+  const response = await post("orders", winner, payload, randomUUID());
+  assert.equal(response.statusCode, 201, response.body);
+  const paid = response.json().order;
+  assert.equal((await prepare(paid.id, winner)).statusCode, 200);
+  attempt(paid.id, "SUCCESS");
+  assert.equal((await prepare(paid.id, winner, "verify")).statusCode, 200);
+  const refund = await submitRefund(paid.id, admin, Math.round(paid.total * 100));
+  assert.equal(refund.statusCode, 202, refund.body);
+  const refundId = refund.json().refund.id;
+  await reconcileRefund(gateway, refundId, worker);
+  const remote = remoteRefunds.get(refundId);
+  assert(remote);
+  remote.refund_status = "SUCCESS";
+  await reconcileRefund(gateway, refundId, worker);
+  const refunded = await read(paid.id, winner);
+  assert.equal(refunded.paymentStatus, "REFUNDED");
+  assert.deepEqual(await quantities(), [0, 0, 5]);
+  const cancelled = await post(`admin/orders/${paid.id}/actions`, admin, {
+    action: "CANCEL", note: "Synthetic full refund", updatedAt: refunded.updatedAt,
+  });
+  assert.equal(cancelled.statusCode, 200, cancelled.body);
+  assert.deepEqual(await quantities(), [0, 1, 5]);
+});

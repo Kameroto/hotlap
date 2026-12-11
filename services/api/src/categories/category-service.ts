@@ -36,6 +36,7 @@ export async function listCategories(): Promise<
           where: {
             status:
               ProductStatus.ACTIVE,
+            OR: [{ hasVariants: false }, { variants: { some: { isActive: true } } }],
           },
 
           select: {

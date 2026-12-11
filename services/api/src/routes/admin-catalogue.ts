@@ -6,9 +6,10 @@ import { audit, authorizeAdmin, may, verifyMutationAuthority, type Permission } 
 import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { toProductResponse } from "../products/product-response.js";
+import { isDatabaseConflict, rawSqlState } from "../utils/database-error.js";
 import { ApiError } from "../utils/api-error.js";
 
-const relations = { category: true, images: true } as const;
+const relations = { category: true, images: { orderBy: { sortOrder: "asc" } } } as const;
 const conflict = (message: string) => new ApiError({ statusCode: 409, code: "CATALOGUE_CONFLICT", message });
 const missing = () => new ApiError({ statusCode: 404, code: "CATALOGUE_NOT_FOUND", message: "Catalogue record not found." });
 const stale = () => conflict("This record changed. Reload it before trying again.");
@@ -23,10 +24,12 @@ function validate<Schema extends z.ZodType>(schema: Schema, input: unknown): z.o
     details: result.error.issues.map(({ path, message }) => ({ field: path.join("."), message })) });
 }
 
-async function mutation<Result>(request: FastifyRequest, action: MutationAction, kind: "product" | "category",
+async function mutation<Result>(request: FastifyRequest, action: MutationAction, kind: "product" | "category" | "variant",
   work: (tx: Prisma.TransactionClient) => Promise<{ id: string; result: Result }>) {
   const params = schemas.resourceId.safeParse(request.params);
-  const resource = params.success ? `${kind}:${params.data.id}` : kind;
+  const variantParams = schemas.variantResourceId.safeParse(request.params);
+  const resource = variantParams.success ? `variant:${variantParams.data.variantId}`
+    : params.success ? `${kind}:${params.data.id}` : kind;
   await authorizeAdmin(request, action, resource);
   try {
     const { result } = await prisma.$transaction(async tx => {
@@ -39,10 +42,10 @@ async function mutation<Result>(request: FastifyRequest, action: MutationAction,
   } catch (error) {
     let failure = error;
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      if (error.code === "P2002" && action !== "inventory.adjust") {
-        failure = conflict(kind === "product" ? "The slug or SKU is already in use." : "The category slug is already in use.");
+      if ((error.code === "P2002" || rawSqlState(error) === "23505") && action !== "inventory.adjust") {
+        failure = conflict(kind === "category" ? "The category slug is already in use." : "The slug or SKU is already in use.");
       }
-      if (error.code === "P2034") failure = stale();
+      if (isDatabaseConflict(error)) failure = stale();
     }
     await audit(request, action, resource, failure instanceof ApiError ? "DENIED" : "FAILED");
     throw failure;
@@ -74,26 +77,46 @@ export const adminCatalogueRoutes: FastifyPluginAsync = async app => {
     const where: Prisma.ProductWhereInput = {};
     if (query.search) {
       const contains = { contains: query.search.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" } as const;
-      where.OR = [{ name: contains }, { sku: contains }, { brand: contains }, { slug: contains }];
+      where.OR = [{ name: contains }, { sku: contains }, { brand: contains }, { slug: contains },
+        { variants: { some: { sku: contains } } }];
     }
     if (query.status) where.status = query.status;
     if (query.categoryId) where.categoryId = query.categoryId;
     if (query.featured !== undefined) where.isFeatured = query.featured;
-    if (query.stock === "available") where.stockQuantity = { gt: 0 };
-    if (query.stock === "out") where.stockQuantity = 0;
-    if (query.stock === "low") where.stockQuantity = { gt: 0, lte: prisma.product.fields.lowStockThreshold };
+    if (query.stock) {
+      const low = query.stock === "low";
+      const positive = { isActive: true, stockQuantity: { gt: 0 } };
+      const baseStock = query.stock === "out" ? { equals: 0 }
+        : low ? { gt: 0, lte: prisma.product.fields.lowStockThreshold } : { gt: 0 };
+      // Comparing a variant column with its parent's threshold requires a cross-table predicate.
+      const lowVariantIds = low ? await prisma.$queryRaw<{ productId: string }[]>`
+        SELECT DISTINCT v."productId" FROM product_variants v JOIN products p ON p.id = v."productId"
+        WHERE v."isActive" AND v."stockQuantity" BETWEEN 1 AND p."lowStockThreshold"
+      ` : [];
+      where.AND = [{ OR: [
+        { hasVariants: false, stockQuantity: baseStock },
+        { hasVariants: true, ...(low ? { id: { in: lowVariantIds.map(row => row.productId) } }
+          : { variants: query.stock === "out" ? { none: positive } : { some: positive } }) },
+      ] }];
+    }
 
     const [products, totalItems, categories] = await prisma.$transaction([
       prisma.product.findMany({
         where, orderBy: [{ name: "asc" }, { id: "asc" }], skip: (query.page - 1) * query.pageSize, take: query.pageSize,
         select: { id: true, name: true, sku: true, status: true, brand: true, price: true, currency: true,
-          stockQuantity: true, lowStockThreshold: true, updatedAt: true,
+          stockQuantity: true, hasVariants: true, lowStockThreshold: true, updatedAt: true,
+          variants: { where: { isActive: true }, select: { stockQuantity: true } },
           category: { select: { id: true, name: true } } },
       }),
       prisma.product.count({ where }),
       prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }] }),
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-    return { products, categories, canManageCatalogue: may(request.user.role, "catalogue.product.create"),
+    return { products: products.map(({ variants, ...product }) => ({
+      ...product,
+      stockQuantity: product.hasVariants ? variants.reduce((sum, variant) => sum + variant.stockQuantity, 0) : product.stockQuantity,
+      isLowStock: product.hasVariants ? variants.some(variant => variant.stockQuantity > 0 && variant.stockQuantity <= product.lowStockThreshold)
+        : product.stockQuantity > 0 && product.stockQuantity <= product.lowStockThreshold,
+    })), categories, canManageCatalogue: may(request.user.role, "catalogue.product.create"),
       pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages: Math.ceil(totalItems / query.pageSize) } };
   });
 
@@ -101,10 +124,15 @@ export const adminCatalogueRoutes: FastifyPluginAsync = async app => {
     await authorizeAdmin(request, "catalogue.read", "product");
     const { id } = validate(schemas.resourceId, request.params);
     const product = await prisma.product.findUnique({ where: { id }, include: {
-      ...relations, inventoryAdjustments: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20 },
+      ...relations, variants: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, inventoryAdjustments: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 20 },
     } });
     if (!product) throw missing();
-    return { product: { ...toProductResponse(product), status: product.status }, adjustments: product.inventoryAdjustments };
+    return {
+      product: { ...toProductResponse(product, { variantId: null }), status: product.status, sku: product.sku,
+        price: product.price.toNumber(), stockQuantity: product.stockQuantity, images: product.images,
+        compareAtPrice: product.compareAtPrice?.toNumber() ?? null },
+      variants: product.variants, adjustments: product.inventoryAdjustments,
+    };
   });
 
   app.post("/products", async (request, reply) => {
@@ -187,6 +215,63 @@ export const adminCatalogueRoutes: FastifyPluginAsync = async app => {
     return { id: category.id, result: { id: category.id } };
   }));
 
+  app.post("/products/:id/variants", async (request, reply) => {
+    const variant = await mutation(request, "catalogue.variant.create", "variant", async tx => {
+      const { id } = validate(schemas.resourceId, request.params);
+      const { updatedAt, ...fields } = validate(schemas.writeVariant, request.body);
+      const product = await tx.product.findUnique({ where: { id } });
+      if (!product) throw missing();
+      if (product.updatedAt.getTime() !== updatedAt.getTime()) throw stale();
+      if (!product.hasVariants && product.stockQuantity !== 0) {
+        throw conflict("Adjust the existing product stock to zero before adding its first variant.");
+      }
+      const updated = await tx.product.updateMany({
+        where: { id, updatedAt }, data: { hasVariants: true, updatedAt: nextRevision(updatedAt) },
+      });
+      if (!updated.count) throw stale();
+      const result = await tx.productVariant.create({ data: { ...fields, productId: id } });
+      return { id: result.id, result };
+    });
+    return reply.code(201).send(variant);
+  });
+
+  app.put("/products/:id/variants/:variantId", request => mutation(request, "catalogue.variant.update", "variant", async tx => {
+    const { id, variantId } = validate(schemas.variantResourceId, request.params);
+    const { updatedAt, ...fields } = validate(schemas.writeVariant, request.body);
+    const changed = await tx.productVariant.updateMany({
+      where: { id: variantId, productId: id, updatedAt }, data: { ...fields, updatedAt: nextRevision(updatedAt) },
+    });
+    if (!changed.count) throw stale();
+    return { id: variantId, result: { id: variantId } };
+  }));
+
+  app.patch("/products/:id/variants/:variantId/status", request => mutation(request, "catalogue.variant.status", "variant", async tx => {
+    const { id, variantId } = validate(schemas.variantResourceId, request.params);
+    const { updatedAt, active } = validate(schemas.changeStatus, request.body);
+    const changed = await tx.productVariant.updateMany({
+      where: { id: variantId, productId: id, updatedAt }, data: { isActive: active, updatedAt: nextRevision(updatedAt) },
+    });
+    if (!changed.count) throw stale();
+    return { id: variantId, result: { isActive: active } };
+  }));
+
+  app.post("/products/:id/variants/:variantId/stock-adjustments", request => mutation(request, "inventory.adjust", "variant", async tx => {
+    const { id, variantId } = validate(schemas.variantResourceId, request.params);
+    const { delta, expectedQuantity, reason, updatedAt } = validate(schemas.adjustStock, request.body);
+    const quantity = expectedQuantity + delta;
+    if (quantity < 0 || quantity > 2_147_483_647) throw conflict("The adjustment would put stock outside the permitted range.");
+    const changed = await tx.productVariant.updateMany({
+      where: { id: variantId, productId: id, stockQuantity: expectedQuantity, updatedAt },
+      data: { stockQuantity: { increment: delta }, updatedAt: nextRevision(updatedAt) },
+    });
+    if (!changed.count) throw stale();
+    const result = await tx.inventoryAdjustment.create({ data: {
+      productId: id, variantId, actor: request.user.sub, previous: expectedQuantity, quantity, delta,
+      reason, correlationId: request.id,
+    } });
+    return { id: variantId, result };
+  }));
+
   app.post("/products/:id/stock-adjustments", request => mutation(request, "inventory.adjust", "product", async tx => {
     const { id } = validate(schemas.resourceId, request.params);
     const { delta, expectedQuantity, reason, updatedAt } = validate(schemas.adjustStock, request.body);
@@ -194,7 +279,7 @@ export const adminCatalogueRoutes: FastifyPluginAsync = async app => {
     if (quantity < 0 || quantity > 2_147_483_647) throw conflict("The adjustment would put stock outside the permitted range.");
     const product = await tx.product.findUnique({ where: { id }, select: { id: true } });
     if (!product) throw missing();
-    const inventory = await tx.product.updateMany({ where: { id, stockQuantity: expectedQuantity, updatedAt },
+    const inventory = await tx.product.updateMany({ where: { id, stockQuantity: expectedQuantity, updatedAt, ...(delta > 0 ? { hasVariants: false } : {}) },
       data: { stockQuantity: { increment: delta }, updatedAt: nextRevision(updatedAt) } });
     if (inventory.count !== 1) throw stale();
     const adjustment = await tx.inventoryAdjustment.create({ data: {

@@ -1,3 +1,4 @@
+import { legacyOrderImage, themedProductImage } from "../products/themed-catalogue.js";
 import { enqueueOrderEmail } from "../jobs/outbox.js";
 import {
   randomUUID,
@@ -12,6 +13,7 @@ import {
 } from "../generated/prisma/client.js";
 
 import {
+  cartCheckoutQuoteToken,
   evaluateCoupon,
 } from "../cart/cart-service.js";
 
@@ -19,6 +21,8 @@ import { prisma } from "../lib/prisma.js";
 import { amountMinor, MAX_AMOUNT_MINOR, rupees } from "../payments/money.js";
 import { paymentSummary } from "../payments/payment-summary.js";
 import type { PaymentGateway } from "../payments/gateway.js";
+import { compareStockIdentity, deductStock, getPurchaseProduct, resolveOffer, snapshotVariant } from "../products/product-variants.js";
+import { isDatabaseConflict } from "../utils/database-error.js";
 import { ApiError } from "../utils/api-error.js";
 import { customerOperations, operatorOperations, operationsRelations, orderNotFound } from "./order-operations.js";
 import { buildDirectQuote, getDirectSubtotalMinor, getShippingCostMinor } from "./direct-quote.js";
@@ -41,21 +45,17 @@ type StoredDeliveryAddress = {
   country: string;
 };
 
-type OrderWithDetails =
-  Prisma.OrderGetPayload<{
+const summaryRelations = {
+  items: {
     include: {
-      items: {
-        include: {
-          product: {
-            include: {
-              images: true;
-            };
-          };
-        };
-      };
-      coupon: true;
-    };
-  }>;
+      product: { include: { images: true } },
+      variant: { select: { isActive: true } },
+    },
+  },
+  coupon: true,
+} as const satisfies Prisma.OrderInclude;
+
+type OrderWithDetails = Prisma.OrderGetPayload<{ include: typeof summaryRelations }>;
 
 function createOrderNumber(): string {
   return `HL-${randomUUID()
@@ -225,82 +225,29 @@ function toOrderSummary(
     updatedAt:
       order.updatedAt.toISOString(),
 
-    items:
-      order.items.map(
-        (item) => ({
-          id: item.id,
-
-          productId:
-            item.product?.status ===
-            ProductStatus.ACTIVE
-              ? item.productId
-              : null,
-
-          productName:
-            item.productName,
-
-          productSlug:
-            item.productSlug,
-
-          currentProductSlug:
-            item.product?.status === ProductStatus.ACTIVE
-              ? item.product.slug
-              : null,
-
-          sku:
-            item.sku,
-
-          quantity:
-            item.quantity,
-
-          unitPrice:
-            item.unitPrice.toNumber(),
-
-          lineTotal:
-            item.lineTotal.toNumber(),
-
-          productImageUrl:
-            item.product?.images
-              .sort(
-                (first, second) => {
-                  if (
-                    first.isPrimary !==
-                    second.isPrimary
-                  ) {
-                    return first.isPrimary
-                      ? -1
-                      : 1;
-                  }
-
-                  return (
-                    first.sortOrder -
-                    second.sortOrder
-                  );
-                },
-              )[0]?.url ?? null,
-
-          productImageAlt:
-            item.product?.images
-              .sort(
-                (first, second) => {
-                  if (
-                    first.isPrimary !==
-                    second.isPrimary
-                  ) {
-                    return first.isPrimary
-                      ? -1
-                      : 1;
-                  }
-
-                  return (
-                    first.sortOrder -
-                    second.sortOrder
-                  );
-                },
-              )[0]?.alt ??
-            item.productName,
-        }),
-      ),
+    items: order.items.map(item => {
+      const canLink = item.product?.status === ProductStatus.ACTIVE &&
+        (item.product.hasVariants ? item.variant?.isActive === true : item.variantId === null);
+      const image = item.variantId || item.variantImageAlt !== null
+        ? { url: item.variantImageUrl, alt: item.variantImageAlt }
+        : legacyOrderImage({ slug: item.productSlug, sku: item.sku }, item.product?.images.toSorted((a, b) =>
+          Number(b.isPrimary) - Number(a.isPrimary) || a.sortOrder - b.sortOrder)[0]);
+      return {
+        id: item.id,
+        productId: canLink ? item.productId : null,
+        productName: item.productName,
+        productSlug: item.productSlug,
+        currentProductSlug: canLink ? item.product?.slug ?? null : null,
+        sku: item.sku,
+        variantId: item.variantId,
+        variantColour: item.variantColour,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice.toNumber(),
+        lineTotal: item.lineTotal.toNumber(),
+        productImageUrl: image?.url ?? null,
+        productImageAlt: image?.alt ?? item.productName,
+      };
+    }),
   };
 }
 
@@ -552,7 +499,7 @@ export async function createOrder({
         return order.id;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      const transactionConflict = hasPrismaErrorCode(error, "P2034");
+      const transactionConflict = isDatabaseConflict(error);
       if (!transactionConflict && !hasPrismaErrorCode(error, "P2002")) throw error;
 
       // The failed transaction has rolled back. A concurrent winner's claim
@@ -652,38 +599,34 @@ async function consumeOrderCoupon(
   }
 }
 
-async function getDirectProduct(
-  database: Pick<Prisma.TransactionClient, "product">,
-  productId: string,
-) {
-  const product = await database.product.findUnique({ where: { id: productId } });
-  if (!product || product.status !== ProductStatus.ACTIVE) {
-    throw new ApiError({
-      statusCode: 409,
-      code: "PRODUCT_UNAVAILABLE",
-      message: "The selected product is no longer available.",
-    });
-  }
-  return product;
-}
-
 async function priceDirectPurchase(
   database: Pick<Prisma.TransactionClient, "coupon">,
   product: { id: string; price: Prisma.Decimal },
-  { quantity, couponCode }: DirectQuoteBody,
+  { quantity, couponCode, variantId }: DirectQuoteBody,
   evaluatedAt: Date,
 ) {
   const unitMinor = amountMinor(product.price.toFixed(2));
   const subtotalMinor = getDirectSubtotalMinor(unitMinor, quantity);
   const coupon = await evaluateCoupon(couponCode ?? null, subtotalMinor / 100, database, evaluatedAt);
-  return buildDirectQuote(product.id, subtotalMinor, quantity, coupon);
+  return buildDirectQuote(product.id, subtotalMinor, quantity, coupon, variantId);
 }
 
 export async function getDirectCheckoutQuote(input: DirectQuoteBody) {
-  const product = await getDirectProduct(prisma, input.productId);
+  const product = await getPurchaseProduct(prisma, input.productId, input.variantId);
   const quantity = Math.min(input.quantity, Math.max(1, product.stockQuantity));
   const quote = await priceDirectPurchase(prisma, product, { ...input, quantity }, new Date());
   return { ...quote, stockQuantity: product.stockQuantity };
+}
+
+function snapshotBaseImage(
+  product: { slug: string; sku: string; name: string },
+  images: { url: string; alt: string; isPrimary: boolean; sortOrder: number }[],
+) {
+  const primary = images.toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.sortOrder - b.sortOrder)[0];
+  const image = primary && themedProductImage(product, primary);
+  // Existing image snapshot columns also hold base images. Alt marks a recorded
+  // base line even when it had no image, so future edits cannot fill it in.
+  return { variantId: null, variantColour: null, variantImageUrl: image?.url ?? null, variantImageAlt: image?.alt || product.name };
 }
 
 async function createDirectOrder(
@@ -693,7 +636,7 @@ async function createDirectOrder(
   directPurchase: NonNullable<CreateOrderBody["directPurchase"]>,
   resolvedAddress: ResolvedOrderAddress,
 ) {
-  const product = await getDirectProduct(transaction, directPurchase.productId);
+  const product = await getPurchaseProduct(transaction, directPurchase.productId, directPurchase.variantId);
 
   if (product.stockQuantity < directPurchase.quantity) {
     throw new ApiError({
@@ -729,43 +672,15 @@ async function createDirectOrder(
     });
   }
 
-  const inventoryUpdate =
-    await transaction.product.updateMany({
-      where: {
-        id: product.id,
-        status:
-          ProductStatus.ACTIVE,
-        stockQuantity: {
-          gte:
-            directPurchase.quantity,
-        },
-      },
-
-      data: {
-        stockQuantity: {
-          decrement:
-            directPurchase.quantity,
-        },
-      },
-    });
-
-  if (
-    inventoryUpdate.count !==
-    1
-  ) {
-    throw new ApiError({
-      statusCode: 409,
-      code:
-        "INSUFFICIENT_STOCK",
-      message:
-        `${product.name} is currently unavailable.`,
-    });
-  }
+  await deductStock(transaction, { productId: product.id, variantId: product.variant?.id ?? null },
+    directPurchase.quantity, product.name);
 
   if (coupon) {
     await consumeOrderCoupon(transaction, coupon, subtotal, evaluatedAt, "DIRECT_COUPON_INVALID");
   }
 
+  const imageSnapshot = product.variant ? snapshotVariant(product.variant) : snapshotBaseImage(product,
+    await transaction.productImage.findMany({ where: { productId: product.id } }));
   return transaction.order.create({
     data: {
       orderNumber:
@@ -818,8 +733,8 @@ async function createDirectOrder(
 
       items: {
         create: {
-          productId:
-            product.id,
+          productId: product.id,
+          ...imageSnapshot,
 
           productName:
             product.name,
@@ -856,14 +771,13 @@ async function createCartOrder(
         userId,
       },
 
-      orderBy: {
-        createdAt: "asc",
-      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
 
       include: {
         items: {
           include: {
-            product: true,
+            product: { include: { images: true } },
+            variant: true,
           },
         },
       },
@@ -881,46 +795,24 @@ async function createCartOrder(
     });
   }
 
-  for (
-    const cartItem of
-    cartWithItems.items
-  ) {
-    if (
-      cartItem.product.status !==
-      ProductStatus.ACTIVE
-    ) {
-      throw new ApiError({
-        statusCode: 409,
-        code:
-          "PRODUCT_UNAVAILABLE",
-        message:
-          `${cartItem.product.name} is no longer available.`,
-      });
-    }
-
-    if (
-      cartItem.quantity >
-      cartItem.product
-        .stockQuantity
-    ) {
-      throw new ApiError({
-        statusCode: 409,
-        code:
-          "INSUFFICIENT_STOCK",
-        message:
-          `Only ${cartItem.product.stockQuantity} units of ${cartItem.product.name} are currently available.`,
-      });
-    }
-  }
-
   let subtotalMinor = 0;
   const orderItems = cartWithItems.items.map(cartItem => {
-    const lineMinor = amountMinor(cartItem.product.price.toFixed(2)) * cartItem.quantity;
+    const offer = resolveOffer(cartItem.product, cartItem.variant);
+    if (!offer.available) {
+      throw new ApiError({ statusCode: 409, code: "PRODUCT_UNAVAILABLE",
+        message: `${cartItem.product.name} is no longer available.` });
+    }
+    if (cartItem.quantity > offer.stockQuantity) {
+      throw new ApiError({ statusCode: 409, code: "INSUFFICIENT_STOCK",
+        message: `Only ${offer.stockQuantity} units of ${cartItem.product.name} are currently available.` });
+    }
+    const lineMinor = amountMinor(offer.price.toFixed(2)) * cartItem.quantity;
     subtotalMinor += lineMinor;
     return {
       productId: cartItem.productId, productName: cartItem.product.name,
-      productSlug: cartItem.product.slug, sku: cartItem.product.sku, quantity: cartItem.quantity,
-      unitPrice: cartItem.product.price, lineTotal: rupees(lineMinor),
+      productSlug: cartItem.product.slug, sku: cartItem.variant?.sku ?? cartItem.product.sku,
+      quantity: cartItem.quantity, unitPrice: offer.price, lineTotal: rupees(lineMinor),
+      ...(cartItem.variant ? snapshotVariant(cartItem.variant) : snapshotBaseImage(cartItem.product, cartItem.product.images)),
     };
   });
   const subtotal = rupees(subtotalMinor);
@@ -948,6 +840,14 @@ async function createCartOrder(
         couponEvaluation?.message ??
         "The applied coupon is no longer valid. Review your cart before checkout.",
     });
+  }
+
+  const quoteToken = cartCheckoutQuoteToken(cartWithItems.id, orderItems.map(item => ({
+    ...item, unitPriceMinor: amountMinor(item.unitPrice.toFixed(2)),
+  })), couponEvaluation);
+  if (quoteToken !== information.cartQuoteToken) {
+    throw new ApiError({ statusCode: 409, code: "CART_QUOTE_CHANGED",
+      message: "Your cart changed. Review the updated order summary and try again." });
   }
 
   const coupon =
@@ -980,45 +880,8 @@ async function createCartOrder(
   const taxAmount = 0;
   const total = rupees(subtotalMinor - discountMinor + shippingMinor);
 
-  for (
-    const cartItem of
-    cartWithItems.items.toSorted((a, b) => a.productId.localeCompare(b.productId))
-  ) {
-    const inventoryUpdate =
-      await transaction.product.updateMany({
-        where: {
-          id:
-            cartItem.productId,
-
-          status:
-            ProductStatus.ACTIVE,
-
-          stockQuantity: {
-            gte:
-              cartItem.quantity,
-          },
-        },
-
-        data: {
-          stockQuantity: {
-            decrement:
-              cartItem.quantity,
-          },
-        },
-      });
-
-    if (
-      inventoryUpdate.count !==
-      1
-    ) {
-      throw new ApiError({
-        statusCode: 409,
-        code:
-          "INSUFFICIENT_STOCK",
-        message:
-          `${cartItem.product.name} is no longer available in the requested quantity.`,
-      });
-    }
+  for (const item of orderItems.toSorted(compareStockIdentity)) {
+    await deductStock(transaction, item, item.quantity, item.productName);
   }
 
   if (coupon) {
@@ -1123,19 +986,7 @@ export async function getOrders(
         placedAt: "desc",
       },
 
-      include: {
-        items: {
-          include: {
-            product: {
-              include: {
-                images: true,
-              },
-            },
-          },
-        },
-
-        coupon: true,
-      },
+      include: summaryRelations,
     });
 
   return {
@@ -1150,8 +1001,7 @@ export async function getOrders(
 }
 
 const operationalDetails = {
-  items: { include: { product: { include: { images: true } } } },
-  coupon: true,
+  ...summaryRelations,
   ...operationsRelations,
 } as const satisfies Prisma.OrderInclude;
 

@@ -88,34 +88,87 @@ test.describe('authenticated storefront cart', () => {
 test.describe('promotions and availability', () => {
   test.use({ detailCartOptions: { cartRegression: {} } });
 
-  test('cycles after six seconds, pauses on focus, and supports buttons, keys and pagination', async ({ page }) => {
-    await page.clock.install();
+  test('fills the viewport with a cinematic image and centres the controls', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const hero = promotions(page);
+    const background = hero.getByRole('img', { name: 'Illustrative motorsport circuit at dusk' });
+    await expect(background).toHaveCSS('object-fit', 'cover');
+    await expect.poll(() => background.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    const heroBox = (await hero.boundingBox())!;
+    const imageBox = (await background.boundingBox())!;
+    const previous = (await hero.getByRole('button', { name: 'Previous promotion' }).boundingBox())!;
+    const next = (await hero.getByRole('button', { name: 'Next promotion' }).boundingBox())!;
+    const dots = (await hero.getByRole('group', { name: 'Choose a promotion' }).boundingBox())!;
+    const middle = heroBox.y + heroBox.height / 2;
+    expect(heroBox.x).toBe(0);
+    expect(heroBox.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+    expect(heroBox.width / heroBox.height).toBeCloseTo(2.4, 1);
+    expect(imageBox).toEqual(heroBox);
+    expect(previous.x).toBeLessThan(24);
+    expect(heroBox.width - next.x - next.width).toBeLessThan(24);
+    expect(previous.y + previous.height / 2).toBeCloseTo(middle, 0);
+    expect(next.y + next.height / 2).toBeCloseTo(middle, 0);
+    expect(dots.x + dots.width / 2).toBeCloseTo(heroBox.width / 2, 0);
+    expect(heroBox.y + heroBox.height - dots.y - dots.height).toBeLessThan(24);
+    await expect(hero.getByRole('button', { name: /promotion autoplay/ })).toHaveCount(0);
+    await hero.getByRole('button', { name: 'Next promotion' }).click();
+    await expect(hero.getByRole('group', { name: '2 of 4' })).toHaveCSS('animation-name', 'none');
+    await expect(hero.getByText('Illustrative backdrop', { exact: true }).filter({ visible: true })).toBeVisible();
+  });
+
+  test('cycles after five seconds, pauses on request and focus, and supports arrows, keys and dots', async ({ page }) => {
     await page.goto('/');
     const hero = promotions(page);
     const current = hero.locator('[aria-current="true"]');
+    const pause = hero.getByRole('button', { name: 'Pause promotion autoplay' });
+    const resume = hero.getByRole('button', { name: 'Start promotion autoplay' });
+
+    await expect(hero.locator('[aria-live]')).toHaveAttribute('aria-live', 'off');
+    await pause.click();
+    await page.mouse.move(0, 0);
+    await expect(resume).toBeVisible();
+
+    // Load and hydrate on the real clock, then restart the interval on a held clock.
+    const time = Date.now();
+    await page.clock.install({ time });
+    await page.clock.pauseAt(time + 1000);
+    await resume.press('Enter');
+    await expect(hero.locator('[aria-live]')).toHaveAttribute('aria-live', 'off');
     await expect(current).toHaveAccessibleName(/Show promotion 1 of 4/);
-    await page.clock.runFor(6000);
+    await page.clock.runFor(4999);
+    await expect(current).toHaveAccessibleName(/Show promotion 1 of 4/);
+    await page.clock.runFor(1);
     await expect(current).toHaveAccessibleName(/Show promotion 2 of 4/);
+    await expect(hero.getByRole('group', { name: '2 of 4' })).toHaveCSS('animation-duration', '0.6s');
+
+    await pause.press('Enter');
+    await expect(resume).toBeVisible();
+    await page.clock.runFor(5000);
+    await expect(current).toHaveAccessibleName(/Show promotion 2 of 4/);
+    await resume.press('Enter');
 
     const next = hero.getByRole('button', { name: 'Next promotion' });
     await next.focus();
-    await expect(hero.getByRole('button', { name: 'Start promotion autoplay' })).toBeVisible();
-    await page.clock.runFor(6000);
+    await expect(resume).toBeVisible();
+    await page.clock.runFor(5000);
     await expect(current).toHaveAccessibleName(/Show promotion 2 of 4/);
     await next.press('ArrowLeft');
     await expect(current).toHaveAccessibleName(/Show promotion 1 of 4/);
-    await hero.getByRole('button', { name: 'Previous promotion' }).click();
+    await hero.getByRole('button', { name: 'Previous promotion' }).press('Enter');
     await expect(current).toHaveAccessibleName(/Show promotion 4 of 4/);
     const featured = hero.getByRole('button', { name: new RegExp(`: ${discount.name}$`) });
-    await featured.click();
+    await featured.press('Enter');
     await expect(featured).toHaveAttribute('aria-current', 'true');
     await expect(hero.getByRole('link', { name: 'Shop Now' })).toHaveAttribute('href', `/products/${discount.slug}`);
-    await expect(hero.getByRole('heading', { name: discount.name })).toBeVisible();
-    await expect(hero.getByText('₹300', { exact: true })).toBeVisible();
-    await expect(hero.getByText('₹450', { exact: true })).toBeVisible();
+    const selected = hero.getByRole('group', { name: '1 of 4', exact: true });
+    await expect(selected.getByRole('heading', { name: discount.name })).toBeVisible();
+    await expect(selected.getByText('E2E Detail Brand', { exact: false })).toBeVisible();
+    await expect(selected.getByText('₹300', { exact: true })).toBeVisible();
+    await expect(selected.getByText('₹450', { exact: true })).toBeVisible();
     await expect(hero.getByRole('button', { name: new RegExp(`: ${soldOut.name}$`) })).toHaveCount(0);
-    await expect(hero.getByRole('img', { name: 'Fictional primary angle' })).toBeVisible();
-    await expect.poll(() => hero.getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(hero.getByRole('link', { name: 'Shop Now' })).toHaveCount(1);
+    await expect(hero.locator('[inert]')).toHaveCount(3);
   });
 
   test('exposes each announcement once, pauses by keyboard and shows static messages with reduced motion', async ({ page }) => {
@@ -206,13 +259,17 @@ test.describe('touch promotions', () => {
     detailCartOptions: { cartRegression: {} },
   });
 
-  test('swipes in both directions while keeping the hero dimensions stable', async ({ page }) => {
+  test('swipes in both directions with stable, contained mobile composition', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/');
     const hero = promotions(page);
     const current = hero.locator('[aria-current="true"]');
     await expect(current).toHaveAccessibleName(/Show promotion 1 of 4/);
-    const before = await hero.boundingBox();
+    await page.setViewportSize({ width: 320, height: 820 });
+    await page.evaluate(() => document.fonts.ready);
+    const before = (await hero.boundingBox())!;
+    const arrow = (await hero.getByRole('button', { name: 'Previous promotion' }).boundingBox())!;
+    expect(arrow.y + arrow.height / 2).toBeCloseTo(before.y + before.height / 2, 0);
     const image = await hero.getByRole('img').boundingBox();
     const y = Math.max(180, image!.y + 32);
     const session = await page.context().newCDPSession(page);
@@ -223,7 +280,14 @@ test.describe('touch promotions', () => {
         await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: end, y }] });
         await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await expect(current).toHaveAccessibleName(new RegExp(`Show promotion ${slide} of 4`));
-        expect((await hero.boundingBox())?.height).toBe(before?.height);
+        expect((await hero.boundingBox())?.height).toBe(before.height);
+        const heading = (await hero.getByRole('heading', { level: 1 }).boundingBox())!;
+        const cta = (await hero.getByRole('link', { name: 'Shop Now' }).boundingBox())!;
+        const dots = (await hero.getByRole('group', { name: 'Choose a promotion' }).boundingBox())!;
+        expect(heading.x).toBeGreaterThan(0);
+        expect(heading.x + heading.width).toBeLessThanOrEqual(320);
+        expect(cta.y + cta.height).toBeLessThan(dots.y);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
       }
     } finally {
       await session.detach();

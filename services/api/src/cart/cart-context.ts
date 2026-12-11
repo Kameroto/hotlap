@@ -57,6 +57,16 @@ function readGuestCartToken(
   return normalizedToken;
 }
 
+const firstCart = [{ createdAt: "asc" }, { id: "asc" }] as const;
+
+export async function resolveUserCart(userId: string) {
+  const query = { where: { userId }, orderBy: [...firstCart] };
+  return await prisma.cart.findFirst(query) ?? prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    return await tx.cart.findFirst(query) ?? tx.cart.create({ data: { userId } });
+  });
+}
+
 export async function resolveCartContext(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -65,32 +75,7 @@ export async function resolveCartContext(
     await getOptionalUserId(request);
 
   if (userId) {
-    const existingCart =
-      await prisma.cart.findFirst({
-        where: {
-          userId,
-        },
-
-        orderBy: {
-          createdAt: "asc",
-        },
-
-        select: {
-          id: true,
-        },
-      });
-
-    const cart =
-      existingCart ??
-      (await prisma.cart.create({
-        data: {
-          userId,
-        },
-
-        select: {
-          id: true,
-        },
-      }));
+    const cart = await resolveUserCart(userId);
 
     return {
       cartId: cart.id,
@@ -116,17 +101,10 @@ export async function resolveCartContext(
       },
     });
 
-  const cart =
-    existingGuestCart ??
-    (await prisma.cart.create({
-      data: {
-        token: guestCartToken,
-      },
-
-      select: {
-        id: true,
-      },
-    }));
+  if (!existingGuestCart) {
+    await prisma.cart.createMany({ data: { token: guestCartToken }, skipDuplicates: true });
+  }
+  const cart = existingGuestCart ?? await prisma.cart.findUniqueOrThrow({ where: { token: guestCartToken }, select: { id: true } });
 
   reply.header(
     GUEST_CART_HEADER,

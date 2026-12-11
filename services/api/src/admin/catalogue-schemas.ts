@@ -60,3 +60,13 @@ export const adjustStock = z.strictObject({
   expectedQuantity: quantity, updatedAt: revision,
   reason: z.string().trim().min(1).max(240).regex(/^[^\p{Cc}]+$/u, "Use a single-line reason."),
 });
+
+export const variantResourceId = resourceId.extend({ variantId: uuid });
+const variantFields = z.strictObject({
+  sku: productFields.shape.sku,
+  colourName: z.string().trim().min(1).max(64),
+  colourHex: z.string().regex(/^#[a-f0-9]{6}$/i).transform(value => value.toUpperCase()),
+  priceOverride: money.refine(value => Number(value) > 0, "Enter a positive price.").nullable(),
+  images,
+});
+export const writeVariant = variantFields.extend({ updatedAt: revision });

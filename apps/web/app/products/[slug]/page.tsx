@@ -16,10 +16,9 @@ import Container from "@/components/layout/Container";
 import Section from "@/components/layout/Section";
 
 import ProductDetailError from "@/components/products/ProductDetailError";
-import ProductGallery from "@/components/products/ProductGallery";
+import ProductDetailPurchase from "@/components/products/ProductDetailPurchase";
+import { selectProductVariant } from "@/lib/product-variants";
 import ProductFaq from "@/components/products/ProductFaq";
-import MobilePurchaseBar from "@/components/products/MobilePurchaseBar";
-import ProductPurchasePanel from "@/components/products/ProductPurchasePanel";
 import ProductRecommendations from "@/components/products/ProductRecommendations";
 import ProductReviews from "@/components/products/ProductReviews";
 import RecentlyViewedProducts from "@/components/products/RecentlyViewedProducts";
@@ -32,6 +31,7 @@ import {
 } from "@/lib/products";
 
 type ProductDetailsPageProps = {
+  searchParams: Promise<{ variant?: string | string[] }>;
   params: Promise<{
     slug: string;
   }>;
@@ -79,6 +79,7 @@ export async function generateMetadata({
 
 export default async function ProductDetailsPage({
   params,
+  searchParams,
 }: ProductDetailsPageProps) {
   const { slug } =
     await params;
@@ -95,6 +96,9 @@ export default async function ProductDetailsPage({
     await getRelatedProducts(
       product,
     );
+
+  const { variant } = await searchParams;
+  const selectedProduct = selectProductVariant(product, typeof variant === "string" ? variant : undefined);
 
   return (
     <main className="overflow-x-clip bg-[#080a0c] pb-[calc(10rem+env(safe-area-inset-bottom))] md:pb-0">
@@ -159,26 +163,7 @@ export default async function ProductDetailsPage({
           <div className="pointer-events-none absolute top-20 right-[-15%] size-[520px] rounded-full bg-primary/[0.03] blur-[150px]" />
 
           <Container>
-            <div className="relative grid items-start gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12 xl:gap-16">
-              <ProductGallery
-                isSoldOut={!product.isInStock || product.stockQuantity <= 0}
-                productName={
-                  product.name
-                }
-                images={
-                  product.images
-                }
-                badges={
-                  product.badges
-                }
-              />
-
-              <ProductPurchasePanel
-                product={
-                  product
-                }
-              />
-            </div>
+            <ProductDetailPurchase key={selectedProduct.selectedVariantId ?? product.id} product={selectedProduct} />
 
             <div className="relative mt-16 border-t border-white/8 pt-14 lg:mt-20 lg:pt-16">
               <div className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
@@ -279,11 +264,6 @@ export default async function ProductDetailsPage({
           </Container>
         </Section>
 
-        <MobilePurchaseBar
-          product={
-            product
-          }
-        />
     </main>
   );
 }

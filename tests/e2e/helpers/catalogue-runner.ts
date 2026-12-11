@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { CategoriesResponse } from '../../../apps/web/lib/api/types';
 import type { ProductListResponse } from '../../../apps/web/types/product';
 import { originalLayoutCategory, originalLayoutProduct, resolveCatalogueProfile, startCatalogueFixture, type CatalogueProfile } from '../fixtures/catalogue-api';
+import { themedCategories, themedProducts } from '../fixtures/themed-catalogue-data';
 import { catalogueCategories, catalogueProducts } from '../fixtures/catalogue-data';
 import { detailCategories, detailProducts, detailSlug } from '../fixtures/catalogue-detail-data';
 import { loadCatalogueFonts, startCatalogueFontServer, writeCatalogueFontMock } from './catalogue-fonts';
@@ -327,7 +328,7 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     const healthBody = await health.json() as { fixture: string; readOnly: boolean };
     assert.equal(healthBody.fixture, 'hotlap-catalogue'); assert.equal(healthBody.readOnly, true);
     diagnostics.fixtureHealth = healthBody;
-    const pagination = profile === 'pagination' ? await verifyPaginationFixture(fixture.url, abort.signal) : undefined;
+    const pagination = profile === 'pagination' || profile === 'variants' ? await verifyPaginationFixture(fixture.url, abort.signal) : undefined;
     if (pagination) diagnostics.paginationReadiness = pagination.pages.map(({ products, pagination }) => ({
       products: products.map(product => product.name), pagination,
     }));
@@ -431,9 +432,9 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     } finally { clearTimeout(deadline); fs.closeSync(htmlFile); diagnostics.response = { bytes, chunks, sampled }; }
     check(); assert.equal(diagnostics.httpStatus, 200, 'Catalogue returned a non-200 response');
     const html = fs.readFileSync(path.join(runtimeDir, 'response-sample.html'), 'utf8');
-    const expectedProducts = (profile === 'product-detail' ? detailProducts.slice(0, 1) : pagination ? pagination.pages[0].products : catalogueProducts).map(product => product.name);
+    const expectedProducts = (profile === 'product-detail' ? detailProducts.slice(0, 1) : pagination ? pagination.pages[0].products : profile === 'themed' ? themedProducts : catalogueProducts).map(product => product.name);
     const expectedCategories = pagination?.categories ?? (profile === 'product-detail'
-      ? detailCategories.categories.slice(0, 1) : catalogueCategories.categories).map(category => category.name);
+      ? detailCategories.categories.slice(0, 1) : profile === 'themed' ? themedCategories.categories : catalogueCategories.categories).map(category => category.name);
     if (options.acceptanceSurface && profile === 'default') {
       expectedCategories.push(originalLayoutCategory.name);
       expectedProducts.push(originalLayoutProduct.name);
@@ -450,7 +451,9 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     } else {
       for (const product of expectedProducts) assert.ok(html.includes(product), `Missing fictional product: ${product}`);
     }
-    for (const category of expectedCategories) assert.ok(html.includes(category), `Missing fictional category: ${category}`);
+    for (const category of expectedCategories) {
+      assert.ok(html.includes(category) || html.includes(category.replaceAll('&', '&amp;')), `Missing fictional category: ${category}`);
+    }
     diagnostics.verifiedProducts = expectedProducts;
     diagnostics.verifiedCategories = expectedCategories;
     const reads = await journal('readiness'); assert.ok(reads, 'Fixture request evidence unavailable');

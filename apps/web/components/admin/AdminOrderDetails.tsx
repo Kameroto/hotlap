@@ -140,7 +140,7 @@ export default function AdminOrderDetails({ order, onUpdated, onReload, onAccess
     </section>
     <section className="space-y-2 border-t pt-4 text-sm" aria-label="Purchase snapshot">
       <h3 className="font-semibold">Purchase snapshot</h3>
-      <ul>{order.items.map(item => <li key={item.id} className="py-1">{item.productName} ({item.sku}) · {item.quantity} × {formatCurrency(item.unitPrice)} · {formatCurrency(item.lineTotal)}</li>)}</ul>
+      <ul>{order.items.map(item => <li key={item.id} className="py-1">{item.productName}{item.variantColour && ` · ${item.variantColour}`} ({item.sku}) · {item.quantity} × {formatCurrency(item.unitPrice)} · {formatCurrency(item.lineTotal)}</li>)}</ul>
       <p>Subtotal {formatCurrency(order.subtotal)} · Shipping {formatCurrency(order.shippingCost)} · Discount {formatCurrency(order.discountAmount)} · Tax {formatCurrency(order.taxAmount)}</p>
       <p className="font-semibold">Total {formatCurrency(order.total)}</p>
     </section>

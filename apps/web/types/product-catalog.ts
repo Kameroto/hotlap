@@ -15,6 +15,9 @@ export type ProductCatalogueQuery = {
   category?: string;
   sort?: ProductSortOption;
   page?: number;
+  minimumPrice?: number | undefined;
+  maximumPrice?: number | undefined;
+  inStock?: boolean | undefined;
 };
 
 export const DEFAULT_PRODUCT_SORT:

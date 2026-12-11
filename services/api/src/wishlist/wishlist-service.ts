@@ -4,6 +4,7 @@ import {
 
 import { prisma } from "../lib/prisma.js";
 import { toProductResponse } from "../products/product-response.js";
+import { purchaseRelations } from "../products/product-variants.js";
 import { ApiError } from "../utils/api-error.js";
 
 export async function getWishlist(
@@ -28,6 +29,7 @@ export async function getWishlist(
         product: {
           include: {
             category: true,
+            ...purchaseRelations,
 
             images: {
               orderBy: [

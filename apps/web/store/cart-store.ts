@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { canUpdateCartQuantity, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
+import { cartLineKey, canUpdateCartQuantity, getCartUpdateLimit, MAX_CART_UPDATE_QUANTITY } from "@/lib/cart-quantity";
 
 import {
   ApiClientError,
@@ -36,6 +36,7 @@ type CartState = {
   addItem: (
     productId: string,
     quantity?: number,
+    variantId?: string | undefined,
   ) => Promise<boolean>;
 
   removeItem: (
@@ -312,29 +313,15 @@ export const useCartStore =
           await loadCart();
         },
 
-        addItem: async (
-          productId,
-          quantity = 1,
-        ) =>
-          runProductMutation(
-            productId,
-            () =>
-              addCartItem({
-                productId,
-                quantity,
-              }),
-          ),
+        addItem: async (productId, quantity = 1, variantId) =>
+          runProductMutation(variantId ?? productId,
+            () => addCartItem({ productId, quantity, ...(variantId ? { variantId } : {}) })),
 
-        removeItem: async (
-          productId,
-        ) =>
-          runProductMutation(
-            productId,
-            () =>
-              removeCartItem(
-                productId,
-              ),
-          ),
+        removeItem: async (key) => {
+          const item = get().cart?.items.find(item => cartLineKey(item) === key);
+          if (!item) return false;
+          return runProductMutation(key, () => removeCartItem(item.product.id, item.variantId));
+        },
 
         increaseQuantity: async (productId, currentQuantity) =>
           get().setQuantity(productId, currentQuantity + 1),
@@ -347,10 +334,10 @@ export const useCartStore =
         },
 
         setQuantity: async (productId, quantity) => {
-          const item = get().cart?.items.find(item => item.product.id === productId);
+          const item = get().cart?.items.find(item => cartLineKey(item) === productId);
           if (!item?.isPurchasable || !canUpdateCartQuantity(quantity) ||
               quantity > getCartUpdateLimit(item.product.stockQuantity)) return false;
-          return runProductMutation(productId, () => updateCartItem(productId, { quantity }));
+          return runProductMutation(productId, () => updateCartItem(item.product.id, { quantity }, item.variantId));
         },
 
         applyPromotionCode:
@@ -378,11 +365,7 @@ export const useCartStore =
             return false;
           }
 
-          const productIds =
-            get().cart?.items.map(
-              (item) =>
-                item.product.id,
-            ) ?? [];
+          const items = get().cart?.items ?? [];
 
           set({
             isLoading: true,
@@ -390,14 +373,8 @@ export const useCartStore =
           });
 
           try {
-            for (
-              const productId of
-              productIds
-            ) {
-              const cart =
-                await removeCartItem(
-                  productId,
-                );
+            for (const item of items) {
+              const cart = await removeCartItem(item.product.id, item.variantId);
 
               set({
                 cart,

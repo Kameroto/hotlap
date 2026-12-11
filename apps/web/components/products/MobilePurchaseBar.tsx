@@ -5,6 +5,7 @@ import {
   useState,
 } from "react";
 
+import { productDisplayName } from "@/lib/product-variants";
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import BuyNowButton from "@/components/cart/BuyNowButton";
 import ProductAvailability from "@/components/products/ProductAvailability";
@@ -81,7 +82,7 @@ export default function MobilePurchaseBar({
 
           <ProductAvailability
             productId={
-              product.id
+              product.selectedVariantId ?? product.id
             }
             stockQuantity={
               product.stockQuantity
@@ -94,11 +95,12 @@ export default function MobilePurchaseBar({
 
         <div className="grid grid-cols-2 gap-2.5">
           <AddToCartButton
+            variantId={product.selectedVariantId}
             productId={
               product.id
             }
             productName={
-              product.name
+              productDisplayName(product)
             }
             stockQuantity={
               product.stockQuantity
@@ -108,11 +110,12 @@ export default function MobilePurchaseBar({
           />
 
           <BuyNowButton
+            variantId={product.selectedVariantId}
             productSlug={
               product.slug
             }
             productName={
-              product.name
+              productDisplayName(product)
             }
             stockQuantity={
               product.stockQuantity

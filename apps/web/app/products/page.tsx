@@ -170,6 +170,9 @@ export default async function ProductsPage({
 
   const productResponse =
     await getAllProducts({
+      minimumPrice: catalogueQuery.minimumPrice,
+      maximumPrice: catalogueQuery.maximumPrice,
+      inStock: catalogueQuery.inStock,
       search:
         catalogueQuery.search,
 
@@ -267,6 +270,7 @@ export default async function ProductsPage({
           />
 
           <ProductCatalog
+            facets={productResponse.facets}
             products={
               productResponse.products
             }

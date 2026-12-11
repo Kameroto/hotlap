@@ -10,6 +10,7 @@ import {
   ShoppingCart,
 } from "lucide-react";
 
+import { productDisplayName } from "@/lib/product-variants";
 import AddToCartButton from "@/components/cart/AddToCartButton";
 import BuyNowButton from "@/components/cart/BuyNowButton";
 import ProductAvailability from "@/components/products/ProductAvailability";
@@ -34,12 +35,16 @@ import type {
   Product,
 } from "@/types/product";
 
+import ProductSwatches from "./ProductSwatches";
+
 type ProductPurchasePanelProps = {
   product: Product;
+  onSelectVariant: (id: string) => void;
 };
 
 export default function ProductPurchasePanel({
   product,
+  onSelectVariant,
 }: ProductPurchasePanelProps) {
   const {
     isSaved:
@@ -95,7 +100,7 @@ export default function ProductPurchasePanel({
 
           <ProductAvailability
             productId={
-              product.id
+              product.selectedVariantId ?? product.id
             }
             stockQuantity={
               product.stockQuantity
@@ -105,6 +110,8 @@ export default function ProductPurchasePanel({
             }
           />
         </div>
+
+        <ProductSwatches product={product} onSelect={onSelectVariant} />
 
         <div className="mt-6">
           <ProductPrice
@@ -171,11 +178,12 @@ export default function ProductPurchasePanel({
 
         <div className="mt-7 grid gap-3 sm:grid-cols-[1fr_auto]">
           <BuyNowButton
+            variantId={product.selectedVariantId}
             productSlug={
               product.slug
             }
             productName={
-              product.name
+              productDisplayName(product)
             }
             stockQuantity={
               product.stockQuantity
@@ -232,11 +240,12 @@ export default function ProductPurchasePanel({
         </div>
 
         <AddToCartButton
+          variantId={product.selectedVariantId}
           productId={
             product.id
           }
           productName={
-            product.name
+            productDisplayName(product)
           }
           stockQuantity={
             product.stockQuantity
