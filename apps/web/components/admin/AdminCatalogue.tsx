@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminJobs from "./AdminJobs";
+import AdminPromotions from "./AdminPromotions";
 import AdminOrders from "./AdminOrders";
 import { Button } from "@/components/ui/button";
 import { CategoryEditor, fieldClass, InventoryEditor, panelClass, ProductEditor, VariantEditors } from "./AdminCatalogueEditors";
@@ -29,8 +30,9 @@ export default function AdminCatalogue() {
 
 function Catalogue() {
   const section = useSearchParams().get("section");
-  const [tab, setTab] = useState<"products" | "categories" | "orders" | "jobs">(
-    section === "orders" || section === "jobs" ? section : "products",
+  const canManagePromotions = useAuthStore(state => state.user?.role === "ADMIN");
+  const [tab, setTab] = useState<"products" | "categories" | "orders" | "jobs" | "promotions">(
+    section === "orders" || section === "jobs" || (section === "promotions" && canManagePromotions) ? section : "products",
   );
   const [query, setQuery] = useState(initialQuery);
   const [selection, setSelection] = useState<Selection>();
@@ -51,7 +53,7 @@ function Catalogue() {
   }, [selection]);
 
   useEffect(() => {
-    if (denied || tab === "orders" || tab === "jobs") return;
+    if (denied || tab === "orders" || tab === "jobs" || tab === "promotions") return;
     const controller = new AbortController();
     const params = new URLSearchParams({ page: String(query.page) });
     for (const [key, value] of Object.entries(query)) if (typeof value === "string" && value) params.set(key, value);
@@ -122,9 +124,12 @@ function Catalogue() {
         onClick={() => { setTab("orders"); select(); }}>Orders</Button>
       <Button type="button" className={buttonClass} variant={tab === "jobs" ? "default" : "outline"} aria-pressed={tab === "jobs"}
         onClick={() => { setTab("jobs"); select(); }}>Failed jobs</Button>
+      {canManagePromotions && <Button type="button" className={buttonClass} variant={tab === "promotions" ? "default" : "outline"}
+        aria-pressed={tab === "promotions"} onClick={() => { setTab("promotions"); select(); }}>Promotional banners</Button>}
     </nav>
     {tab === "orders" ? <AdminOrders onAccessError={accessDenied} /> : tab === "jobs" ?
-      <AdminJobs onAccessError={accessDenied} /> : <>
+      <AdminJobs onAccessError={accessDenied} /> : tab === "promotions" ?
+      <AdminPromotions onAccessError={accessDenied} /> : <>
     {listError && <p role="alert">{listError} <button type="button" className="min-h-11 underline" onClick={reload}>Reload catalogue</button></p>}
     {!list && !listError && <p role="status">Loading catalogue…</p>}
     {notice && <p role="status">{notice}</p>}

@@ -30,3 +30,42 @@ pnpm --filter @hotlap/api exec tsx prisma/ops/refresh-themed-catalogue.ts \
 ```
 
 The dry-run uses a read-only transaction. Apply checks the same plan under locks and updates the existing image rows and stock together. It writes inventory adjustments for quantity changes and catalogue audit rows for any changed products. Repeating an identical plan is a no-op. The script refuses catalogue drift, variant-managed products, reserved payment intents, or concurrent writers. Variant-managed products require an explicit per-variant allocation before inventory can be reset. Orders, payment records, and carts are never written by this script.
+
+The original refresh is scoped to the exact four-product development catalogue. Once Step 234 is applied, the original utility refuses the expanded catalogue before making changes.
+
+## Step 234 development expansion
+
+Use the same local target configuration, Docker verification, and operator role described above. Run the dry-run first and review the five RC Cars entries and any skips. Reconfirm the database and, for Docker, the independently inspected server address before applying.
+
+```sh
+pnpm --filter @hotlap/api exec tsx prisma/ops/expand-themed-catalogue.ts \
+  --dry-run --database "$HOTLAP_LOCAL_CATALOGUE_DB"
+
+pnpm --filter @hotlap/api exec tsx prisma/ops/expand-themed-catalogue.ts \
+  --apply --database "$HOTLAP_LOCAL_CATALOGUE_DB" \
+  --confirm "$HOTLAP_LOCAL_CATALOGUE_DB" --actor "$HOTLAP_CATALOGUE_OPERATOR"
+```
+
+Apply creates the five listings with provisional INR pricing and their primary images. Step 235 installs blue and white development options for the MJX Hyper Go 14304, MJX Hyper Go 16208, WLtoys 144001, and UDI 1601. Each colour starts at five units, inherits the listing price, and uses the parent SKU with a `-BLUE` or `-WHITE` suffix. The four parents start at zero base stock. The FMS FCX24 Power Wagon keeps its single illustrated finish and 10 base units, for 50 new sellable units in total.
+
+The products, variant rows, inventory adjustments, and audit records commit together. Stock-bearing identities have an inventory adjustment paired to their audit record by correlation ID. A subsequent apply skips the complete installation and preserves its stock and operator edits. Conflicting SKUs and partial installations, including a prior base-only expansion, abort the operation.
+
+Built-in ImageGen produced illustrative development artwork for each listing. The product prompts requested centered three-quarter studio views with a charcoal backdrop and amber rim light. The hero prompts requested the same vehicle types on the right of a dusk RC course with orange highlights and room for copy on the left. The subjects were a rally hatchback, off-road truck, open-wheel racing buggy, drift coupe and vintage pickup crawler. Both sets omit logos and text.
+
+The blue and white WebPs are 1448×1086 ImageGen edits of the corresponding studio illustrations. The prompts kept the vehicle shape, pose, black backdrop and amber lighting and requested cobalt-blue or neutral-white bodywork. These colours are provisional development options. Manufacturer availability is unverified.
+
+## Step 236 promotional banners
+
+Apply migration `20261211160000_promotional_banners` and rerun `services/api/prisma/ops/runtime-grants.sql` as the database owner before starting the updated API. Regenerate the Prisma client when working locally. The migration creates the banner table and leaves it empty.
+
+The expansion commands above preview and initialize the nine approved product banners in the same transaction as catalogue creation, using the four original product identities and the five expansion identities. An existing managed banner, including an inactive or archived one, causes initialization to skip all banners. Running the expansion again preserves administrator edits. If you want the nine defaults installed, run expansion before creating the first banner manually.
+
+Open **Admin console → Promotional banners** with an ADMIN account and a recently verified passkey. Lower priority values display first. Ties use banner ID. Times are UTC, with an inclusive start and exclusive end. Product links, price and purchasability come from the linked live product. An empty database uses the previous catalogue promotions. An initialized configuration with zero eligible banners shows the generic hero.
+
+## Step 239B.7–8 promotional lifecycle
+
+The banner list opens on **All**. The **Active**, **Inactive** and **Archived** counts use the saved status. An active banner can display as Scheduled, Ended or Product inactive in the list, depending on its schedule and linked product. Archived banners have a read-only preview and a separate **Restore** action. Confirming restoration keeps the original banner and creation timestamp, changes its status to Inactive, and clears both UTC dates.
+
+**Duplicate** is available for every status. It copies the product association, artwork, text and priority to a new Inactive banner with fresh timestamps and empty scheduling dates. Restored and duplicated banners stay off the storefront until an administrator activates them and their linked product is eligible. The account sidebar uses **Admin Account**, **Staff Account** or **Customer Account** according to the signed-in role.
+
+The ADMIN-only `POST /api/v1/admin/promotions/:id/restore` and `POST /api/v1/admin/promotions/:id/duplicate` endpoints require the source `updatedAt`. Restore also requires `confirmed: true`. The existing origin check, recent MFA and in-transaction authority checks apply to both. Restore records `promotion.restore`. Duplication records `promotion.duplicate` with the destination and source in one audit resource (`banner:<destination-id> source=banner:<source-id>`). Successful writes and their audit entries commit together. The existing grants suffice for both operations and prohibit runtime hard deletion.

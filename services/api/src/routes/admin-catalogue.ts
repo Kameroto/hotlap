@@ -1,56 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyPluginAsync } from "fastify";
 import type { z } from "zod";
 import * as schemas from "../admin/catalogue-schemas.js";
-import { audit, authorizeAdmin, may, verifyMutationAuthority, type Permission } from "../admin/security.js";
+import { authorizeAdmin, may } from "../admin/security.js";
+import { conflict, missing, mutation, nextRevision, stale, validate } from "../admin/catalogue-mutation.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { toProductResponse } from "../products/product-response.js";
-import { isDatabaseConflict, rawSqlState } from "../utils/database-error.js";
 import { ApiError } from "../utils/api-error.js";
 
 const relations = { category: true, images: { orderBy: { sortOrder: "asc" } } } as const;
-const conflict = (message: string) => new ApiError({ statusCode: 409, code: "CATALOGUE_CONFLICT", message });
-const missing = () => new ApiError({ statusCode: 404, code: "CATALOGUE_NOT_FOUND", message: "Catalogue record not found." });
-const stale = () => conflict("This record changed. Reload it before trying again.");
-
-type MutationAction = Exclude<Permission, "catalogue.read" | "database.read" | "operator.change">;
 type ProductInput = z.output<typeof schemas.createProduct>;
-
-function validate<Schema extends z.ZodType>(schema: Schema, input: unknown): z.output<Schema> {
-  const result = schema.safeParse(input);
-  if (result.success) return result.data;
-  throw new ApiError({ statusCode: 400, code: "VALIDATION_ERROR", message: "Check the highlighted form values.",
-    details: result.error.issues.map(({ path, message }) => ({ field: path.join("."), message })) });
-}
-
-async function mutation<Result>(request: FastifyRequest, action: MutationAction, kind: "product" | "category" | "variant",
-  work: (tx: Prisma.TransactionClient) => Promise<{ id: string; result: Result }>) {
-  const params = schemas.resourceId.safeParse(request.params);
-  const variantParams = schemas.variantResourceId.safeParse(request.params);
-  const resource = variantParams.success ? `variant:${variantParams.data.variantId}`
-    : params.success ? `${kind}:${params.data.id}` : kind;
-  await authorizeAdmin(request, action, resource);
-  try {
-    const { result } = await prisma.$transaction(async tx => {
-      await verifyMutationAuthority(tx, request, action);
-      const done = await work(tx);
-      await audit(request, action, `${kind}:${done.id}`, "SUCCEEDED", tx);
-      return done;
-    });
-    return result;
-  } catch (error) {
-    let failure = error;
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      if ((error.code === "P2002" || rawSqlState(error) === "23505") && action !== "inventory.adjust") {
-        failure = conflict(kind === "category" ? "The category slug is already in use." : "The slug or SKU is already in use.");
-      }
-      if (isDatabaseConflict(error)) failure = stale();
-    }
-    await audit(request, action, resource, failure instanceof ApiError ? "DENIED" : "FAILED");
-    throw failure;
-  }
-}
 
 async function lockCategory(tx: Prisma.TransactionClient, id: string, mustBeActive = false) {
   const [category] = await tx.$queryRaw<{ isActive: boolean }[]>`
@@ -60,10 +20,6 @@ async function lockCategory(tx: Prisma.TransactionClient, id: string, mustBeActi
     throw new ApiError({ statusCode: 400, code: "INVALID_CATEGORY",
       message: mustBeActive ? "Choose an active category before publishing a product." : "Choose an existing category." });
   }
-}
-
-function nextRevision(current: Date) {
-  return new Date(Math.max(Date.now(), current.getTime() + 1));
 }
 
 function imageRows(images: ProductInput["images"]) {

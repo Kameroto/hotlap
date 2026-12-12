@@ -11,6 +11,7 @@ import {
 } from '../../../services/api/src/products/product-query-schema';
 import { catalogueCategories, catalogueProducts } from './catalogue-data';
 import { paginationCategories, paginationProducts } from './catalogue-pagination-data';
+import { expandedCategories, expandedProducts } from './expanded-catalogue-data';
 import { themedCategories, themedProducts } from './themed-catalogue-data';
 import { variantProducts } from './catalogue-variant-data';
 import { detailCategories, detailProducts, slowDetailSlug, unavailableDetailSlug } from './catalogue-detail-data';
@@ -21,12 +22,13 @@ const datasets = {
   pagination: { categories: paginationCategories, products: paginationProducts },
   variants: { categories: paginationCategories, products: variantProducts },
   themed: { categories: themedCategories, products: themedProducts },
+  promotions: { categories: expandedCategories, products: expandedProducts },
 };
 
 export type CatalogueProfile = keyof typeof datasets;
 
 export function resolveCatalogueProfile(value: unknown = 'default'): CatalogueProfile {
-  if (value === 'default' || value === 'pagination' || value === 'product-detail' || value === 'variants' || value === 'themed') return value;
+  if (value === 'default' || value === 'pagination' || value === 'product-detail' || value === 'variants' || value === 'themed' || value === 'promotions') return value;
   throw new Error('Invalid catalogue fixture profile');
 }
 
@@ -170,7 +172,7 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
     const acceptancePaths = options.acceptanceSurface ? [
       '/api/v1/products/featured', '/api/v1/events', '/api/v1/events/e2e-acceptance-race',
     ] : [];
-    const knownPaths = [...acceptancePaths, '/api/v1/categories', '/api/v1/products',
+    const knownPaths = [...acceptancePaths, '/api/v1/categories', '/api/v1/products', '/api/v1/promotions',
       '/__fixture/health', '/__fixture/requests'];
     const detailMatch = /^\/api\/v1\/products\/([^/]+)$/.exec(url.pathname);
     let slug = '';
@@ -241,6 +243,13 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
       send(200, { requests: [...requests], limit: DIAGNOSTIC_LIMIT });
     } else if (url.pathname === '/api/v1/categories') {
       send(200, categories);
+    } else if (url.pathname === '/api/v1/promotions') {
+      send(200, { initialized: profile === 'promotions', banners: profile === 'promotions'
+        ? expandedProducts.map((product, index) => {
+          return { id: String(index), product, heading: `Fixture promotion ${index + 1}`,
+            description: 'Illustrative development promotion', ctaLabel: 'View this product',
+            imageUrl: `/images/hero/${product.slug}.webp` };
+        }) : [] });
     } else if (options.acceptanceSurface && url.pathname === '/api/v1/products/featured') {
       const parsed = featuredProductsQuerySchema.safeParse(queryObject(url.searchParams));
       if (!parsed.success) {

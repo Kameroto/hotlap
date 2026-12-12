@@ -11,6 +11,7 @@ export type Permission = "jobs.read" | "jobs.retry" | "database.read" | "operato
   "catalogue.product.create" | "catalogue.product.update" | "catalogue.product.status" |
   "catalogue.variant.create" | "catalogue.variant.update" | "catalogue.variant.status" |
   "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust" |
+  "promotion.read" | "promotion.create" | "promotion.update" | "promotion.restore" | "promotion.duplicate" |
   "payment.refund" | "payment.reconcile" | "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
 const permissions: Record<Permission, readonly UserRole[]> = {
   "jobs.read": ["ADMIN", "STAFF"],
@@ -27,6 +28,11 @@ const permissions: Record<Permission, readonly UserRole[]> = {
   "catalogue.variant.update": ["ADMIN"],
   "catalogue.variant.status": ["ADMIN"],
   "inventory.adjust": ["ADMIN", "STAFF"],
+  "promotion.read": ["ADMIN"],
+  "promotion.create": ["ADMIN"],
+  "promotion.update": ["ADMIN"],
+  "promotion.restore": ["ADMIN"],
+  "promotion.duplicate": ["ADMIN"],
   "payment.refund": ["ADMIN"],
   "payment.reconcile": ["ADMIN"],
   "order.read": ["ADMIN", "STAFF"],

@@ -73,7 +73,9 @@ export default function AccountNavigation() {
     (state) => state.status,
   );
 
-  const links = user?.role === "ADMIN" || user?.role === "STAFF"
+  const isOperator = user?.role === "ADMIN" || user?.role === "STAFF";
+  const accountTitle = user?.role === "ADMIN" ? "Admin Account" : user?.role === "STAFF" ? "Staff Account" : "Customer Account";
+  const links = isOperator
     ? [...accountLinks, { href: "/admin", label: "Admin console", icon: LayoutDashboard },
       { href: "/account/operator-security", label: "Operator security", icon: ShieldCheck }]
     : accountLinks;
@@ -112,9 +114,9 @@ export default function AccountNavigation() {
   return (
     <aside className="h-fit w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-border/80 bg-card/90 p-4 shadow-xl shadow-black/10 lg:sticky lg:top-24">
       <div className="min-w-0 border-b px-3 pb-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-          Customer Account
-        </p>
+        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
+          {accountTitle}
+        </h2>
 
         <p className="mt-2 break-words font-semibold">
           {user
@@ -129,7 +131,7 @@ export default function AccountNavigation() {
 
       <nav
         className="mt-4 flex w-full min-w-0 gap-2 overflow-x-auto overscroll-x-contain pb-1 lg:flex-col lg:overflow-visible lg:pb-0"
-        aria-label="Customer account"
+        aria-label={accountTitle.replace("Account", "account")}
       >
         {links.map((link) => {
           const Icon = link.icon;

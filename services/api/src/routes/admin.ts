@@ -6,12 +6,14 @@ import { ApiError } from "../utils/api-error.js";
 import { adminJobRoutes } from "./admin-jobs.js";
 import { adminOrderRoutes } from "./admin-orders.js";
 import { adminCatalogueRoutes } from "./admin-catalogue.js";
+import { adminPromotionRoutes } from "./admin-promotions.js";
 
 const targetSchema = z.object({ userId: z.uuid() });
 const changeSchema = z.strictObject({ role: z.enum(["CUSTOMER", "STAFF"]) });
 
 export const adminRoutes: FastifyPluginAsync = async app => {
   await app.register(adminCatalogueRoutes);
+  await app.register(adminPromotionRoutes);
   await app.register(adminOrderRoutes);
   await app.register(adminJobRoutes);
   app.put("/users/:userId/role", async request => {

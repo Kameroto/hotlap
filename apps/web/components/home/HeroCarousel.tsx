@@ -18,6 +18,8 @@ import styles from "./HeroCarousel.module.css";
 export type HeroSlide = {
   id: string;
   name: string;
+  description?: string;
+  ctaLabel?: string;
   href: string;
   brand: string;
   category: string;
@@ -57,6 +59,7 @@ function HeroCopy({ slide }: { slide: HeroSlide | null }) {
         {slide ? `${slide.brand} · ${slide.category}` : "RC cars · Batteries · Accessories"}
       </p>
       <h1 className={styles.title}>{slide?.name ?? "RC Starts Here."}</h1>
+      {slide?.description && <p className={styles.description}>{slide.description}</p>}
       {slide && (
         <p className={styles.price}>
           <strong><span className="sr-only">Current price </span><span>{formatCurrency(slide.price)}</span></strong>
@@ -70,7 +73,7 @@ function HeroCopy({ slide }: { slide: HeroSlide | null }) {
           href={slide?.href ?? "/products"}
           className={cn(buttonVariants({ size: "lg" }), styles.primary, "motion-reduce:transition-none")}
         >
-          {slide ? "Shop Now" : "Explore the catalogue"}
+          {slide ? slide.ctaLabel ?? "Shop Now" : "Explore the catalogue"}
           <ArrowRight aria-hidden="true" />
         </Link>
         <Link href={slide ? "/products" : "/events"} className={styles.secondary}>
@@ -94,6 +97,7 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
   const [unavailableImages, setUnavailableImages] = useState<string[]>([]);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const previousButton = useRef<HTMLButtonElement>(null);
+  const pagination = useRef<HTMLDivElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
   const reducedMotion = useSyncExternalStore(subscribeToMotion, prefersReducedMotion, () => false);
   const count = slides.length;
@@ -107,6 +111,14 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
     }, autoplayDelay);
     return () => window.clearInterval(timer);
   }, [autoplay, count]);
+
+  useEffect(() => {
+    const list = pagination.current;
+    const dot = list?.children.item(position.active);
+    if (!list || !(dot instanceof HTMLElement) || list.scrollWidth <= list.clientWidth) return;
+    const left = dot.offsetLeft - list.clientWidth / 2 + dot.offsetWidth / 2;
+    list.scrollLeft = left;
+  }, [position.active]);
 
   function navigate(direction: -1 | 1) {
     setPaused(true);
@@ -180,7 +192,7 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
             aria-label="Next promotion" onClick={() => navigate(1)}>
             <ChevronRight aria-hidden="true" />
           </button>
-          <div role="group" aria-label="Choose a promotion" className={styles.pagination}>
+          <div ref={pagination} role="group" aria-label="Choose a promotion" className={styles.pagination}>
             {slides.map((slide, index) => (
               <button
                 key={slide.id}

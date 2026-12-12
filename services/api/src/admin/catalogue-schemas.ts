@@ -6,7 +6,7 @@ const quantity = z.number().int().min(0).max(maxStock);
 const money = z.string().trim().regex(/^\d{1,10}(?:\.\d{1,2})?$/);
 const booleanText = z.enum(["true", "false"]).transform(value => value === "true");
 const status = z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]);
-const revision = z.iso.datetime().transform(value => new Date(value));
+export const revision = z.iso.datetime().transform(value => new Date(value));
 const uuid = z.uuid();
 const images = z.array(z.strictObject({
   url: z.string().trim().max(260).regex(/^\/(?:products|images)\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_.-]*\.(?:avif|jpe?g|png|webp)$/i,

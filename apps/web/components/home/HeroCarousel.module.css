@@ -127,6 +127,13 @@
   text-transform: uppercase;
 }
 
+.description {
+  max-width: 42ch;
+  font-size: clamp(0.85rem, 2vw, 1rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .price {
   display: flex;
   align-items: baseline;
@@ -236,13 +243,16 @@
   inset-inline-start: 50%;
   translate: -50% 0;
   display: flex;
+  max-inline-size: calc(100% - 7rem);
+  overflow-x: auto;
+  scrollbar-width: none;
   color: white;
 }
 
 .pagination button {
   display: grid;
   place-items: center;
-  inline-size: 2.125rem;
+  flex: 0 0 2.125rem;
   block-size: 2.75rem;
   border-radius: 50%;
   cursor: pointer;

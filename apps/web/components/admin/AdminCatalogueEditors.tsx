@@ -10,7 +10,7 @@ export const panelClass = "min-w-0 space-y-5 rounded-2xl border border-border bg
 
 type EditorProps = { onSaved: (id?: string) => void; onAccessError: () => void; onReload: () => void };
 
-function useSave(onAccessError: () => void) {
+export function useSave(onAccessError: () => void) {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,7 +31,7 @@ function useSave(onAccessError: () => void) {
   return { save, busy, error, setError };
 }
 
-function SaveFeedback({ error, busy, onReload }: { error: string; busy: boolean; onReload: () => void }) {
+export function SaveFeedback({ error, busy, onReload }: { error: string; busy: boolean; onReload: () => void }) {
   return <>
     {error && <div className="space-y-2"><p role="alert" className="break-words text-foreground">{error}</p>
       <Button type="button" variant="outline" className="min-h-11" onClick={onReload}>Reload record</Button></div>}

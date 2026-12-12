@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { CategoriesResponse } from '../../../apps/web/lib/api/types';
 import type { ProductListResponse } from '../../../apps/web/types/product';
 import { originalLayoutCategory, originalLayoutProduct, resolveCatalogueProfile, startCatalogueFixture, type CatalogueProfile } from '../fixtures/catalogue-api';
+import { expandedCategories, expandedProducts } from '../fixtures/expanded-catalogue-data';
 import { themedCategories, themedProducts } from '../fixtures/themed-catalogue-data';
 import { catalogueCategories, catalogueProducts } from '../fixtures/catalogue-data';
 import { detailCategories, detailProducts, detailSlug } from '../fixtures/catalogue-detail-data';
@@ -432,9 +433,9 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     } finally { clearTimeout(deadline); fs.closeSync(htmlFile); diagnostics.response = { bytes, chunks, sampled }; }
     check(); assert.equal(diagnostics.httpStatus, 200, 'Catalogue returned a non-200 response');
     const html = fs.readFileSync(path.join(runtimeDir, 'response-sample.html'), 'utf8');
-    const expectedProducts = (profile === 'product-detail' ? detailProducts.slice(0, 1) : pagination ? pagination.pages[0].products : profile === 'themed' ? themedProducts : catalogueProducts).map(product => product.name);
+    const expectedProducts = (profile === 'product-detail' ? detailProducts.slice(0, 1) : pagination ? pagination.pages[0].products : profile === 'promotions' ? expandedProducts : profile === 'themed' ? themedProducts : catalogueProducts).map(product => product.name);
     const expectedCategories = pagination?.categories ?? (profile === 'product-detail'
-      ? detailCategories.categories.slice(0, 1) : profile === 'themed' ? themedCategories.categories : catalogueCategories.categories).map(category => category.name);
+      ? detailCategories.categories.slice(0, 1) : profile === 'promotions' ? expandedCategories.categories : profile === 'themed' ? themedCategories.categories : catalogueCategories.categories).map(category => category.name);
     if (options.acceptanceSurface && profile === 'default') {
       expectedCategories.push(originalLayoutCategory.name);
       expectedProducts.push(originalLayoutProduct.name);

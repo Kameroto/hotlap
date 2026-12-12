@@ -82,4 +82,10 @@ GRANT SELECT, INSERT ON public.product_variants TO :"runtime_role";
 GRANT UPDATE (sku, "colourName", "colourHex", "priceOverride", images, "stockQuantity", "isActive", "updatedAt")
     ON public.product_variants TO :"runtime_role";
 
+GRANT SELECT ON public.promotional_banners TO :"runtime_role";
+GRANT INSERT (id, "productId", "imageUrl", heading, description, "ctaLabel", priority, status,
+    "startsAt", "endsAt", "createdAt", "updatedAt"),
+    UPDATE ("productId", "imageUrl", heading, description, "ctaLabel", priority, status,
+    "startsAt", "endsAt", "updatedAt") ON public.promotional_banners TO :"runtime_role";
+
 COMMIT;
