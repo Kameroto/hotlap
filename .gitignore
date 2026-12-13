@@ -17,6 +17,7 @@ playwright-report
 test-results
 blob-report
 /.hotlap-e2e-runtime/
+/deploy/production/local/
 
 # Generated Prisma client
 services/api/src/generated

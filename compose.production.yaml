@@ -1,0 +1,212 @@
+name: hotlap-production
+
+x-logs: &logs
+  driver: local
+  options:
+    max-size: 10m
+    max-file: '3'
+
+x-service: &service
+  restart: unless-stopped
+  logging: *logs
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  stop_grace_period: 30s
+
+x-app: &app
+  <<: *service
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m']
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+x-postgres-image: &postgres-image postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+x-api-image: &api-image ${HOTLAP_API_IMAGE:-hotlap-api:local}
+
+services:
+  postgres:
+    <<: *service
+    image: *postgres-image
+    environment:
+      POSTGRES_USER: hotlap_bootstrap
+      POSTGRES_DB: hotlap
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+    command: [postgres, -c, max_connections=60, -c, shared_buffers=128MB]
+    secrets: [postgres_password]
+    volumes: [postgres_data:/var/lib/postgresql]
+    networks: [database]
+    shm_size: 128m
+    mem_limit: 768m
+    healthcheck:
+      <<: *health
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, hotlap_bootstrap, -d, hotlap]
+
+  init-db:
+    profiles: [ops]
+    <<: *app
+    image: *postgres-image
+    user: postgres
+    restart: 'no'
+    mem_limit: 128m
+    env_file:
+      - path: ${HOTLAP_CONFIG_DIR:-./deploy/production/local}/init-db.env
+        required: false
+    environment:
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGUSER: hotlap_bootstrap
+      PGDATABASE: hotlap
+      PGCONNECT_TIMEOUT: '5'
+    entrypoint: [psql, -X, -v, ON_ERROR_STOP=1, -f, /ops/init-roles.sql]
+    volumes:
+      - ./deploy/production/init-roles.sql:/ops/init-roles.sql:ro
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=16m', '/var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m']
+    networks: [database]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  migrate:
+    profiles: [ops]
+    <<: *app
+    image: ${HOTLAP_MIGRATE_IMAGE:-hotlap-migrate:local}
+    build:
+      context: .
+      dockerfile: deploy/production/api.Dockerfile
+      target: migrate
+    restart: 'no'
+    mem_limit: 512m
+    env_file:
+      - path: ${HOTLAP_CONFIG_DIR:-./deploy/production/local}/migrate.env
+        required: false
+    tmpfs: ['/tmp:rw,nosuid,nodev,size=64m', '/var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m']
+    networks: [database]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    image: *api-image
+    build:
+      context: .
+      dockerfile: deploy/production/api.Dockerfile
+      target: runtime
+    env_file:
+      - path: ${HOTLAP_CONFIG_DIR:-./deploy/production/local}/api.env
+        required: false
+    environment:
+      NODE_ENV: production
+      BACKGROUND_WORK_MODE: external
+      HOST: 0.0.0.0
+      PORT: '4000'
+      WEB_ORIGIN: ${HOTLAP_WEB_ORIGIN:-https://localhost}
+      TRUSTED_PROXY_CIDRS: ${HOTLAP_PROXY_IP:-172.31.240.2}
+    networks: [upstream, database, api_egress]
+    mem_limit: 384m
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          (async () => { const r = await fetch('http://127.0.0.1:4000/api/v1/health');
+          if (!r.ok) throw Error('API unavailable');
+          const db = new (require('pg').Client)({connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 3000});
+          await db.connect(); try { await db.query('SELECT id FROM public.promotional_banners LIMIT 1'); }
+          finally { await db.end(); } })().catch(() => process.exit(1));
+
+  worker:
+    <<: *app
+    image: *api-image
+    pull_policy: never
+    env_file:
+      - path: ${HOTLAP_CONFIG_DIR:-./deploy/production/local}/worker.env
+        required: false
+    environment:
+      NODE_ENV: production
+      BACKGROUND_WORK_MODE: worker
+      PORT: '4000'
+      WEB_ORIGIN: ${HOTLAP_WEB_ORIGIN:-https://localhost}
+    networks: [database, worker_egress]
+    mem_limit: 384m
+    stop_grace_period: 75s
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+
+  web:
+    <<: *app
+    image: ${HOTLAP_WEB_IMAGE:-hotlap-web:local}
+    build:
+      context: .
+      dockerfile: deploy/production/web.Dockerfile
+    environment:
+      HOTLAP_INTERNAL_API_URL: http://api:4000/api/v1
+    networks: [upstream]
+    mem_limit: 512m
+    # Next writes optimized images here. The rest of the storefront is read-only.
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m', '/app/apps/web/.next/cache:rw,noexec,nosuid,nodev,size=96m,uid=1000,gid=1000']
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exit(1); return r.body.cancel() }).catch(() => process.exit(1))"]
+
+  caddy:
+    <<: *app
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      SITE_HOST: ${HOTLAP_SITE_HOST:-localhost}
+      WEB_ORIGIN: ${HOTLAP_WEB_ORIGIN:-https://localhost}
+    ports:
+      - '${HOTLAP_BIND_ADDRESS:-127.0.0.1}:${HOTLAP_HTTP_PORT:-80}:8080'
+      - '${HOTLAP_BIND_ADDRESS:-127.0.0.1}:${HOTLAP_HTTPS_PORT:-443}:8443'
+    volumes:
+      - ./deploy/production/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      upstream:
+        ipv4_address: ${HOTLAP_PROXY_IP:-172.31.240.2}
+      ingress:
+        gw_priority: 1
+    mem_limit: 192m
+    depends_on:
+      api: {condition: service_healthy}
+      web: {condition: service_healthy}
+      worker: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:2018/health']
+
+networks:
+  upstream:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HOTLAP_UPSTREAM_SUBNET:-172.31.240.0/28}
+          ip_range: ${HOTLAP_UPSTREAM_DYNAMIC_RANGE:-172.31.240.8/29}
+  database: {internal: true}
+  ingress: {}
+  api_egress: {}
+  worker_egress: {}
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  postgres_password:
+    file: ${HOTLAP_CONFIG_DIR:-./deploy/production/local}/postgres.password

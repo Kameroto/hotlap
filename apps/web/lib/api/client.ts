@@ -23,6 +23,7 @@ import type {
 } from "./types";
 
 const API_BASE_URL =
+  (typeof window === "undefined" ? process.env.HOTLAP_INTERNAL_API_URL : undefined) ??
   process.env.NEXT_PUBLIC_API_URL ??
   "http://localhost:4000/api/v1";
 

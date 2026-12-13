@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 const nextConfig: NextConfig = {
+  ...(process.env.HOTLAP_WEB_STANDALONE === "1" && {
+    output: "standalone",
+    outputFileTracingRoot: path.resolve(__dirname, "../.."),
+    experimental: { cpus: 2 },
+  }),
   poweredByHeader: false,
   async headers() {
     return [{

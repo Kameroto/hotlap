@@ -1,6 +1,7 @@
 import type {
   Metadata,
 } from "next";
+import { connection } from "next/server";
 
 import {
   Geist_Mono,
@@ -98,6 +99,8 @@ export default async function RootLayout({
   children:
     React.ReactNode;
 }>) {
+  if (process.env.NEXT_PUBLIC_API_URL === "/api/v1") await connection();
+
   const navigationCategories =
     await getCategories()
       .then((response) =>

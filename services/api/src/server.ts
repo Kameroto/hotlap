@@ -1,8 +1,9 @@
-import { buildApp } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 
-const app = await buildApp();
+const worker = env.BACKGROUND_WORK_MODE === "worker";
+const app = worker ? await (await import("./jobs/worker-server.js")).buildWorker() :
+  await (await import("./app.js")).buildApp();
 
 async function stopServer(
   signal: NodeJS.Signals,
@@ -19,7 +20,7 @@ async function stopServer(
     await prisma.$disconnect();
 
     app.log.info(
-      "HotLap API stopped successfully",
+      "HotLap process stopped successfully",
     );
 
     process.exit(0);
@@ -45,7 +46,7 @@ process.once("SIGTERM", () => {
 
 try {
   await app.listen({
-    host: env.HOST,
+    host: worker ? "127.0.0.1" : env.HOST,
     port: env.PORT,
   });
 
@@ -53,9 +54,10 @@ try {
     {
       url: `http://localhost:${env.PORT}`,
       environment: env.NODE_ENV,
+      process: worker ? "worker" : "api",
       webOrigin: env.WEB_ORIGIN,
     },
-    "HotLap API started",
+    "HotLap process started",
   );
 } catch (error) {
   app.log.fatal(

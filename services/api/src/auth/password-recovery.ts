@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { env } from "../config/env.js";
+import { accessTokenSecret } from "../config/env.js";
 import type { BackgroundJob, Prisma } from "../generated/prisma/client.js";
 import { enqueueEncryptedJob, linkLifetimeMs } from "../jobs/outbox.js";
 import { prisma } from "../lib/prisma.js";
@@ -10,7 +10,7 @@ export const resetRequestMessage =
   "If an eligible account exists, password reset instructions will be sent.";
 
 export async function consumeAuthBudget(scope: string, value: string, limit: number): Promise<boolean> {
-  const key = createHmac("sha256", env.ACCESS_TOKEN_SECRET)
+  const key = createHmac("sha256", accessTokenSecret())
     .update(JSON.stringify([scope, value])).digest("hex");
   const changed = await prisma.$executeRaw`
     INSERT INTO "auth_rate_limits" ("key", "count", "expiresAt")

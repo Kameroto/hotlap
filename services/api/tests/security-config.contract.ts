@@ -36,3 +36,19 @@ test("production relays require an independent outbox key and worker login", () 
     { WORKER_DATABASE_URL: "postgresql://%61pi@127.0.0.1:1/unused" },
   ]) assert.equal(environmentSchema.safeParse({ ...input, ...change }).success, false);
 });
+
+test("processes with an external worker do not share database or signing credentials", () => {
+  const input = {
+    NODE_ENV: "production", DATABASE_URL: "postgresql://runtime@127.0.0.1:1/unused",
+    WEB_ORIGIN: "https://store.example.invalid", EMAIL_RELAY_URL: "https://mail.example.invalid",
+    ACCESS_TOKEN_SECRET: randomBytes(32).toString("base64url"),
+    EMAIL_RELAY_TOKEN: randomBytes(32).toString("base64url"),
+    EMAIL_OUTBOX_KEY: randomBytes(32).toString("base64url"),
+    BACKGROUND_WORK_MODE: "external",
+  };
+  assert.equal(environmentSchema.safeParse(input).success, true);
+  const worker = { ...input, BACKGROUND_WORK_MODE: "worker", DATABASE_URL: "postgresql://worker@127.0.0.1:1/unused" };
+  assert.equal(environmentSchema.safeParse(worker).success, false);
+  assert.equal(environmentSchema.safeParse({ ...worker, ACCESS_TOKEN_SECRET: undefined }).success, true);
+  assert.equal(environmentSchema.safeParse({ ...input, WORKER_DATABASE_URL: worker.DATABASE_URL }).success, false);
+});

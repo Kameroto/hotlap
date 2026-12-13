@@ -1,0 +1,55 @@
+{
+	admin off
+	skip_install_trust
+	http_port 8080
+	https_port 8443
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			idle 60s
+		}
+	}
+}
+
+(upstream_headers) {
+	header_up -Forwarded
+	header_up -X-Real-IP
+	header_up -X-Forwarded-Port
+}
+
+http://127.0.0.1:2018 {
+	bind 127.0.0.1
+	respond /health 200
+}
+
+http://{$SITE_HOST} {
+	redir {$WEB_ORIGIN}{uri} 308
+}
+
+https://{$SITE_HOST} {
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+	encode zstd gzip
+	@api path /api/v1 /api/v1/*
+	handle @api {
+		header >Cache-Control "no-store"
+		reverse_proxy api:4000 {
+			import upstream_headers
+		}
+	}
+	@private path /account /account/* /admin /admin/* /cart /cart/* /checkout /checkout/* /login /register /forgot-password /reset-password /wishlist /wishlist/*
+	handle @private {
+		header >Cache-Control "no-store"
+		reverse_proxy web:3000 {
+			import upstream_headers
+		}
+	}
+	handle {
+		reverse_proxy web:3000 {
+			import upstream_headers
+		}
+	}
+}

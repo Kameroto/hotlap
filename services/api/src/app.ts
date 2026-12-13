@@ -4,7 +4,7 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import Fastify from "fastify";
 
-import { env } from "./config/env.js";
+import { accessTokenSecret, env } from "./config/env.js";
 
 import { adminRoutes } from "./routes/admin.js";
 import { operatorMfaRoutes } from "./routes/operator-mfa.js";
@@ -292,7 +292,7 @@ export async function buildApp(authOptions: AuthRouteOptions = { email: configur
 
   await app.register(jwt, {
     secret:
-      env.ACCESS_TOKEN_SECRET,
+      accessTokenSecret(),
   });
 
   await app.register(operatorMfaRoutes, { prefix: "/api/v1/admin/mfa" });

@@ -40,6 +40,8 @@ export const environmentSchema = z.object({
     .max(65535)
     .default(4000),
 
+  BACKGROUND_WORK_MODE: z.enum(["embedded", "external", "worker"]).default("embedded"),
+
   WEB_ORIGIN: z
     .string()
     .url()
@@ -85,7 +87,7 @@ export const environmentSchema = z.object({
     .min(
       32,
       "ACCESS_TOKEN_SECRET must contain at least 32 characters.",
-    ),
+    ).optional(),
 
   ACCESS_TOKEN_EXPIRES_IN: z
     .string()
@@ -138,7 +140,8 @@ export const environmentSchema = z.object({
   value => Boolean(value.EMAIL_RELAY_URL) === Boolean(value.EMAIL_RELAY_TOKEN),
   { path: ["EMAIL_RELAY_URL"], message: "Configure both email relay settings or neither." },
 ).refine(
-  value => !value.WORKER_DATABASE_URL || (postgresUrl(value.DATABASE_URL) && postgresUrl(value.WORKER_DATABASE_URL) &&
+  value => !value.WORKER_DATABASE_URL || (value.BACKGROUND_WORK_MODE === "embedded" &&
+    postgresUrl(value.DATABASE_URL) && postgresUrl(value.WORKER_DATABASE_URL) &&
     !!postgresLogin(value.WORKER_DATABASE_URL) &&
     postgresLogin(value.WORKER_DATABASE_URL) !== postgresLogin(value.DATABASE_URL)),
   { path: ["WORKER_DATABASE_URL"], message: "Use a separate restricted PostgreSQL worker principal." },
@@ -151,7 +154,7 @@ export const environmentSchema = z.object({
   { path: ["EMAIL_OUTBOX_KEY"], message: "Use an encryption key distinct from authentication and provider secrets." },
 ).refine(
   value => value.NODE_ENV !== "production" || !(value.EMAIL_RELAY_URL || value.PASSWORD_RESET_RELAY_URL ||
-    value.CASHFREE_MODE) || !!value.WORKER_DATABASE_URL,
+    value.CASHFREE_MODE) || value.BACKGROUND_WORK_MODE !== "embedded" || !!value.WORKER_DATABASE_URL,
   { path: ["WORKER_DATABASE_URL"], message: "Production mail and Cashfree require a dedicated worker connection." },
 ).refine(
   value => !value.EMAIL_RELAY_TOKEN || value.NODE_ENV !== "production" ||
@@ -161,12 +164,9 @@ export const environmentSchema = z.object({
   value => value.NODE_ENV !== "production" || value.WEB_ORIGIN.startsWith("https://"),
   { path: ["WEB_ORIGIN"], message: "Production requires an HTTPS storefront origin." },
 ).refine(
-  value => value.NODE_ENV !== "production" || (
-    /^[A-Za-z0-9_-]{43,}$/.test(value.ACCESS_TOKEN_SECRET) &&
-    new Set(value.ACCESS_TOKEN_SECRET).size >= 16 &&
-    !/change.?me|replace|example|placeholder/i.test(value.ACCESS_TOKEN_SECRET) &&
-    value.ACCESS_TOKEN_SECRET !== value.PASSWORD_RESET_RELAY_TOKEN
-  ),
+  value => value.BACKGROUND_WORK_MODE === "worker" ? value.ACCESS_TOKEN_SECRET === undefined :
+    !!value.ACCESS_TOKEN_SECRET && (value.NODE_ENV !== "production" ||
+      (independentSecret(value.ACCESS_TOKEN_SECRET) && value.ACCESS_TOKEN_SECRET !== value.PASSWORD_RESET_RELAY_TOKEN)),
   { path: ["ACCESS_TOKEN_SECRET"], message: "Production requires a distinct generated base64url signing secret." },
 ).refine(
   value => value.NODE_ENV !== "production" ||
@@ -196,5 +196,10 @@ if (!parsedEnvironment.success) {
 }
 
 export const env = parsedEnvironment.data;
+
+export function accessTokenSecret(): string {
+  if (!env.ACCESS_TOKEN_SECRET) throw new Error("Access token signing is unavailable in the worker.");
+  return env.ACCESS_TOKEN_SECRET;
+}
 
 export type Environment = typeof env;
