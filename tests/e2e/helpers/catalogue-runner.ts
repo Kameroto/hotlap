@@ -459,7 +459,7 @@ export async function startCatalogueRunner(options: { coldTimeoutMs?: number; pr
     diagnostics.verifiedCategories = expectedCategories;
     const reads = await journal('readiness'); assert.ok(reads, 'Fixture request evidence unavailable');
     diagnostics.serverReads = reads.requests.filter(item => item.sequence > baseline && item.path.startsWith('/api/v1/'));
-    for (const route of ['/api/v1/categories', '/api/v1/products',
+    for (const route of ['/api/v1/categories', '/api/v1/products', '/api/v1/business-settings',
       ...(profile === 'product-detail' ? [`/api/v1/products/${detailSlug}`] : [])]) assert.ok(reads.requests.some(item => item.sequence > baseline && item.path === route && item.method === 'GET' && item.status === 200), `Missing server-side fixture read: ${route}`);
     assert.ok(reads.requests.every(item => item.method === 'GET' && item.status === 200), 'Unexpected fixture request');
     if (!options.production && profile === 'product-detail') {

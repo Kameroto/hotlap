@@ -17,8 +17,10 @@ import "./globals.css";
 
 import AnnouncementBar from "@/components/layout/AnnouncementBar";
 import Footer from "@/components/layout/Footer";
+import FloatingWhatsApp from "@/components/layout/FloatingWhatsApp";
 import Navbar from "@/components/layout/Navbar";
 import StoreHydration from "@/components/providers/StoreHydration";
+import { loadBusinessDetails } from "@/lib/business";
 
 import {
   getCategories,
@@ -101,8 +103,8 @@ export default async function RootLayout({
 }>) {
   if (process.env.NEXT_PUBLIC_API_URL === "/api/v1") await connection();
 
-  const navigationCategories =
-    await getCategories()
+  const [navigationCategories, business] = await Promise.all([
+    getCategories()
       .then((response) =>
         response.categories.filter(
           (category) =>
@@ -110,16 +112,16 @@ export default async function RootLayout({
             0,
         ),
       )
-      .catch(() => []);
+      .catch(() => []),
+    loadBusinessDetails(),
+  ]);
 
   return (
     <html
       lang="en"
-      className="dark"
+      className={`dark ${rubik.variable} ${tomorrow.variable} ${geistMono.variable}`}
     >
-      <body
-        className={`${rubik.variable} ${tomorrow.variable} ${geistMono.variable} min-h-screen`}
-      >
+      <body className="min-h-screen">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-background focus:px-4 focus:py-3 focus:font-semibold focus:text-foreground focus:ring-2 focus:ring-primary"
@@ -140,7 +142,8 @@ export default async function RootLayout({
               {children}
             </div>
 
-            <Footer />
+            <Footer categories={navigationCategories} settings={business} />
+            <FloatingWhatsApp phone={business?.whatsappPhone} />
           </div>
 
           <Toaster

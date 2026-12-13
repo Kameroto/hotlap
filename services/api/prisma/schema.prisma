@@ -303,6 +303,32 @@ model InventoryAdjustment {
   @@map("inventory_adjustments")
 }
 
+model BusinessSettings {
+  id                Int      @id @default(1) @db.SmallInt
+  brandName         String   @db.VarChar(100)
+  legalName         String?  @db.VarChar(160)
+  description       String?  @db.VarChar(1200)
+  publicAddress     String?  @db.VarChar(500)
+  gstin             String?  @db.VarChar(15)
+  businessPhone     String?  @db.VarChar(16)
+  supportPhone      String?  @db.VarChar(16)
+  whatsappPhone     String?  @db.VarChar(16)
+  generalEmail      String?  @db.VarChar(254)
+  supportEmail      String?  @db.VarChar(254)
+  instagramUrl      String?  @db.VarChar(300)
+  facebookUrl       String?  @db.VarChar(300)
+  youtubeUrl        String?  @db.VarChar(300)
+  xUrl              String?  @db.VarChar(300)
+  operatingHours    String?  @db.VarChar(300)
+  weeklySchedule    Json?
+  timezone          String?  @db.VarChar(80)
+  revision          Int      @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+
+  @@map("business_settings")
+}
+
 model Event {
   id                      String      @id @default(uuid())
   slug                    String      @unique

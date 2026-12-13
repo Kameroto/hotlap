@@ -12,7 +12,8 @@ export type Permission = "jobs.read" | "jobs.retry" | "database.read" | "operato
   "catalogue.variant.create" | "catalogue.variant.update" | "catalogue.variant.status" |
   "catalogue.category.create" | "catalogue.category.update" | "inventory.adjust" |
   "promotion.read" | "promotion.create" | "promotion.update" | "promotion.restore" | "promotion.duplicate" |
-  "payment.refund" | "payment.reconcile" | "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve";
+  "payment.refund" | "payment.reconcile" | "order.read" | "order.fulfill" | "order.cancel" | "order.review" | "order.inspect" | "order.resolve" |
+  "business.read" | "business.update";
 const permissions: Record<Permission, readonly UserRole[]> = {
   "jobs.read": ["ADMIN", "STAFF"],
   "jobs.retry": ["ADMIN"],
@@ -41,6 +42,8 @@ const permissions: Record<Permission, readonly UserRole[]> = {
   "order.review": ["ADMIN"],
   "order.inspect": ["ADMIN", "STAFF"],
   "order.resolve": ["ADMIN"],
+  "business.read": ["ADMIN"],
+  "business.update": ["ADMIN"],
 };
 
 export function may(role: UserRole, action: Permission): boolean {

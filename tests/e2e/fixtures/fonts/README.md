@@ -1,6 +1,6 @@
 # Catalogue test fonts
 
-These are test-only, unmodified WOFF2 files; production font imports and assets are unaffected.
+These unmodified WOFF2 files are used by the isolated browser fixtures and the offline build in `deploy/production/web.Dockerfile`.
 All 16 files (225,580 bytes) are required by the verified stylesheets: six Rubik subset files,
 four Tomorrow files, and six Geist Mono subset files. Shared Rubik variable binaries are reused
 for the 400/500/600 CSS faces. No redundant copies are included.

@@ -1,113 +1,65 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-
-import {
-  ArrowRight,
-  CircleHelp,
-  MapPin,
-  Package,
-  UserRound,
-} from "lucide-react";
+import { ArrowRight, MapPin, Package, RotateCcw, UserRound } from "lucide-react";
 
 import Container from "@/components/layout/Container";
 import Section from "@/components/layout/Section";
+import { BusinessChannels, BusinessFacts } from "@/components/shared/BusinessInformation";
+import { loadBusinessDetails } from "@/lib/business";
 
 export const metadata: Metadata = {
-  title: "Contact & Support",
-  description:
-    "Find the currently available ways to review HotLap account, order, shipping, and store information.",
+  title: "Contact & support",
+  description: "Find contact details, order assistance and store policies.",
 };
 
 const supportPaths = [
   {
-    icon: Package,
-    title: "Existing orders",
-    description:
-      "Signed-in customers can review order status, delivery details, payment status, and purchased items from order history.",
-    href: "/account/orders",
-    label: "View your orders",
+    icon: Package, title: "Orders", href: "/account/orders", label: "View your orders",
+    description: "Sign in to track shipments, check payment status or request an eligible cancellation or return.",
   },
   {
-    icon: UserRound,
-    title: "Account & addresses",
-    description:
-      "Review your profile or update saved delivery addresses directly from your customer account.",
-    href: "/account",
-    label: "Open your account",
+    icon: UserRound, title: "Account & addresses", href: "/account", label: "Open your account",
+    description: "Manage your profile and saved delivery addresses.",
   },
   {
-    icon: MapPin,
-    title: "Shipping information",
-    description:
-      "Read the currently supported shipping methods and charges before placing an order.",
-    href: "/shipping",
-    label: "Read shipping policy",
+    icon: MapPin, title: "Shipping", href: "/shipping", label: "Read the shipping policy",
+    description: "Check available shipping methods and charges before you order.",
+  },
+  {
+    icon: RotateCcw, title: "Returns & refunds", href: "/returns", label: "Read the returns policy",
+    description: "Find information about cancellations, returns and refunds.",
   },
 ];
 
-export default function ContactPage() {
+export default async function ContactPage() {
+  const settings = await loadBusinessDetails();
   return (
     <main className="overflow-x-clip bg-[#080a0c]">
-      <Section className="relative border-b border-white/8">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-[0.08] hotlap-grid-background"
-        />
+      <Section className="border-b border-white/8">
         <Container>
-          <header className="relative max-w-3xl py-4 sm:py-8">
-            <p className="hotlap-kicker">Contact & Support</p>
-            <h1 className="hotlap-heading mt-5 break-words text-4xl text-foreground sm:text-5xl lg:text-6xl">
-              Start with the information already available.
-            </h1>
-            <p className="mt-6 max-w-2xl text-base leading-8 text-muted-foreground sm:text-lg">
-              HotLap does not yet publish a verified customer-support email address, phone number, or contact form. The routes below provide the support information currently available in the storefront.
-            </p>
+          <header className="max-w-3xl space-y-5">
+            <h1 className="hotlap-heading text-4xl sm:text-5xl">Contact & support</h1>
+            <BusinessChannels settings={settings} showValues />
+            <BusinessFacts settings={settings} />
           </header>
         </Container>
       </Section>
-
       <Section>
         <Container>
-          <section
-            aria-labelledby="support-options-heading"
-            className="mx-auto max-w-5xl"
-          >
-            <h2 id="support-options-heading" className="sr-only">
-              Support options
-            </h2>
-            <div className="grid gap-5 md:grid-cols-3">
+          <section aria-labelledby="support-options-heading">
+            <h2 id="support-options-heading" className="mb-6 text-2xl font-semibold">Order and account help</h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {supportPaths.map(({ icon: Icon, title, description, href, label }) => (
-                <article
-                  key={title}
-                  className="flex min-w-0 flex-col rounded-2xl border border-white/10 bg-[#101316] p-6 sm:p-7"
-                >
+                <article key={href} className="flex min-w-0 flex-col rounded-2xl border border-white/10 bg-[#101316] p-5">
                   <Icon aria-hidden="true" className="size-6 text-primary" />
-                  <h3 className="mt-5 text-xl font-bold text-foreground">
-                    {title}
-                  </h3>
-                  <p className="mt-3 flex-1 text-sm leading-7 text-muted-foreground">
-                    {description}
-                  </p>
-                  <Link
-                    href={href}
-                    className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-primary outline-none transition-colors hover:text-primary/80 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none"
-                  >
-                    {label}
-                    <ArrowRight aria-hidden="true" className="size-4" />
+                  <h3 className="mt-4 text-lg font-bold">{title}</h3>
+                  <p className="mt-2 flex-1 text-sm leading-6 text-muted-foreground">{description}</p>
+                  <Link href={href} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-sm text-sm font-semibold text-primary hover:underline focus-visible:outline-2">
+                    {label}<ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                   </Link>
                 </article>
               ))}
             </div>
-
-            <aside className="mt-6 rounded-2xl border border-primary/25 bg-primary/[0.06] p-6 sm:p-7">
-              <CircleHelp aria-hidden="true" className="size-6 text-primary" />
-              <h2 className="mt-4 text-xl font-bold text-foreground">
-                Direct contact channel not yet published
-              </h2>
-              <p className="mt-3 max-w-3xl text-sm leading-7 text-muted-foreground sm:text-base">
-                A verified support channel must be established by HotLap before direct enquiries can be accepted here. This page does not submit messages or create support requests.
-              </p>
-            </aside>
           </section>
         </Container>
       </Section>

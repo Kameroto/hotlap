@@ -12,6 +12,7 @@ import { accountRoutes } from "./routes/account.js";
 import { authRoutes, type AuthRouteOptions } from "./routes/auth.js";
 import { cartRoutes } from "./routes/cart.js";
 import { promotionRoutes } from "./routes/promotions.js";
+import { publicBusinessSettingsRoutes } from "./routes/business-settings.js";
 import { categoryRoutes } from "./routes/categories.js";
 import { databaseRoutes } from "./routes/database.js";
 import { eventRoutes } from "./routes/events.js";
@@ -414,6 +415,7 @@ export async function buildApp(authOptions: AuthRouteOptions = { email: configur
   await app.register(paymentRoutes, payments);
   if (env.WORKER_DATABASE_URL) startBackgroundWork(app, env.WORKER_DATABASE_URL, authOptions.email, payments.gateway);
   await app.register(promotionRoutes, { prefix: "/api/v1" });
+  await app.register(publicBusinessSettingsRoutes, { prefix: "/api/v1" });
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   return app;
 }

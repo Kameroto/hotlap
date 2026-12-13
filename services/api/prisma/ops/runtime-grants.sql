@@ -88,4 +88,12 @@ GRANT INSERT (id, "productId", "imageUrl", heading, description, "ctaLabel", pri
     UPDATE ("productId", "imageUrl", heading, description, "ctaLabel", priority, status,
     "startsAt", "endsAt", "updatedAt") ON public.promotional_banners TO :"runtime_role";
 
+GRANT SELECT (id, "brandName", "legalName", description, "publicAddress", gstin, "businessPhone",
+    "supportPhone", "whatsappPhone", "generalEmail", "supportEmail", "instagramUrl", "facebookUrl",
+    "youtubeUrl", "xUrl", "operatingHours", "weeklySchedule", timezone, revision, "updatedAt"),
+    UPDATE ("brandName", "legalName", description, "publicAddress", gstin, "businessPhone",
+    "supportPhone", "whatsappPhone", "generalEmail", "supportEmail", "instagramUrl", "facebookUrl",
+    "youtubeUrl", "xUrl", "operatingHours", "weeklySchedule", timezone, revision, "updatedAt")
+    ON TABLE public.business_settings TO :"runtime_role";
+
 COMMIT;

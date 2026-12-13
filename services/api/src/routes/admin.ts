@@ -7,6 +7,7 @@ import { adminJobRoutes } from "./admin-jobs.js";
 import { adminOrderRoutes } from "./admin-orders.js";
 import { adminCatalogueRoutes } from "./admin-catalogue.js";
 import { adminPromotionRoutes } from "./admin-promotions.js";
+import { adminBusinessSettingsRoutes } from "./business-settings.js";
 
 const targetSchema = z.object({ userId: z.uuid() });
 const changeSchema = z.strictObject({ role: z.enum(["CUSTOMER", "STAFF"]) });
@@ -16,6 +17,7 @@ export const adminRoutes: FastifyPluginAsync = async app => {
   await app.register(adminPromotionRoutes);
   await app.register(adminOrderRoutes);
   await app.register(adminJobRoutes);
+  await app.register(adminBusinessSettingsRoutes);
   app.put("/users/:userId/role", async request => {
     const target = targetSchema.safeParse(request.params);
     const resource = target.success ? `user:${target.data.userId}` : "user:invalid";

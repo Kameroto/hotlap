@@ -1,4 +1,5 @@
 import type { Event, EventsResponse } from '../../../apps/web/types/event';
+import type { BusinessDetails } from '../../../apps/web/lib/api/business-settings';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { ApiErrorResponse, CategoriesResponse } from '../../../apps/web/lib/api/types';
@@ -172,7 +173,7 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
     const acceptancePaths = options.acceptanceSurface ? [
       '/api/v1/products/featured', '/api/v1/events', '/api/v1/events/e2e-acceptance-race',
     ] : [];
-    const knownPaths = [...acceptancePaths, '/api/v1/categories', '/api/v1/products', '/api/v1/promotions',
+    const knownPaths = [...acceptancePaths, '/api/v1/categories', '/api/v1/products', '/api/v1/promotions', '/api/v1/business-settings',
       '/__fixture/health', '/__fixture/requests'];
     const detailMatch = /^\/api\/v1\/products\/([^/]+)$/.exec(url.pathname);
     let slug = '';
@@ -243,6 +244,13 @@ export async function startCatalogueFixture(port = 0, options: { profile?: Catal
       send(200, { requests: [...requests], limit: DIAGNOSTIC_LIMIT });
     } else if (url.pathname === '/api/v1/categories') {
       send(200, categories);
+    } else if (url.pathname === '/api/v1/business-settings') {
+      const settings: BusinessDetails = {
+        brandName: 'HotLap', description: null, legalName: null, publicAddress: null, gstin: null,
+        businessPhone: null, supportPhone: null, whatsappPhone: null, generalEmail: null, supportEmail: null,
+        instagramUrl: null, facebookUrl: null, youtubeUrl: null, xUrl: null, operatingHours: null, timezone: null, weeklySchedule: null,
+      };
+      send(200, { settings });
     } else if (url.pathname === '/api/v1/promotions') {
       send(200, { initialized: profile === 'promotions', banners: profile === 'promotions'
         ? expandedProducts.map((product, index) => {
